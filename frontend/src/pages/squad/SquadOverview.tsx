@@ -7,7 +7,7 @@ import { api, del, errorMessage, patch, post } from "@/lib/api";
 import { cx, dateTime, rupees, toLocalInput } from "@/lib/format";
 import { useAuth } from "@/store/auth";
 import { toast } from "@/store/toast";
-import type { Invite } from "@/lib/types";
+import type { Invite, LeaveCheck } from "@/lib/types";
 import { Avatar, ConfirmDialog, Modal, Notice, Spinner } from "@/components/ui";
 import { useSquad } from "./SquadLayout";
 import { SquadGroupPanel } from "./SquadGroupPanel";
@@ -47,8 +47,8 @@ export default function SquadOverview() {
     { done: s.memberCount > 1, label: "Members join with the invite link, QR or code" },
     { done: s.itemCount > 0, label: "Everyone adds their own items; a shared dish is agreed in its room and counted once" },
     { done: s.status !== "open" && s.status !== "cancelled", label: "Organizer locks the cart and the final bill is approved" },
-    { done: placed || !!s.payments?.ready, label: "Every member pays their exact share before ordering; the organizer confirms each payment" },
-    { done: placed, label: "Organizer places one order once everyone has paid" },
+    { done: placed || !!s.payments?.ready, label: "Everyone sees their exact share and confirms their payment; friends can cover each other" },
+    { done: placed, label: "Organizer places one order once every share is covered" },
   ];
   const pay = s.payments;
 
@@ -63,8 +63,8 @@ export default function SquadOverview() {
           <Notice tone="info">
             The cart is locked.{" "}
             {pay?.open
-              ? <>Everyone pays their share before the order is placed: <b>{pay.paidCount} / {pay.memberCount} paid</b>. <Link className="font-semibold underline" to="payments">Open payments</Link></>
-              : isOrganizer ? <>Review the bill in <Link className="font-semibold underline" to="checkout">checkout</Link> to open payments.</> : "The organizer is finalising the bill. You'll be asked to pay your share next."}
+              ? <>Every share is covered before the order is placed: <b>{pay.paidCount} of {pay.memberCount} members have paid</b>. <Link className="font-semibold underline" to="payments">Open squad payments</Link></>
+              : isOrganizer ? <>Review the bill in <Link className="font-semibold underline" to="checkout">checkout</Link> to open payments.</> : "The organizer is finalising the bill. You'll see your exact share before you pay."}
           </Notice>
         )}
         {s.order && (
@@ -134,15 +134,14 @@ export default function SquadOverview() {
         {pay?.open && s.status === "locked" && (
           <Link to="payments" className="card block space-y-2 p-5 transition hover:border-brand-100">
             <div className="flex items-baseline justify-between">
-              <h2 className="section-title">Payments</h2>
-              <span className="text-sm font-bold">{pay.paidCount} / {pay.memberCount} paid</span>
+              <h2 className="section-title">Squad payments</h2>
+              <span className="text-sm font-bold">{pay.paidCount} of {pay.memberCount} paid</span>
             </div>
             <div className="h-2 overflow-hidden rounded-full bg-cp-light">
-              <div className={cx("h-full rounded-full transition-[width] duration-500", pay.ready ? "bg-veg" : "bg-brand")} style={{ width: `${pay.memberCount ? (pay.paidCount / pay.memberCount) * 100 : 0}%` }} />
+              <div className={cx("h-full rounded-full transition-[width] duration-500", pay.ready ? "bg-veg" : "bg-brand")} style={{ width: `${pay.total ? (pay.covered / pay.total) * 100 : 0}%` }} />
             </div>
             <p className="text-xs text-muted">
-              Collected {rupees(pay.collected)} · Remaining {rupees(pay.remaining)}
-              {pay.pendingNames.length > 0 && <> · Waiting for {pay.pendingNames.join(", ")}</>}
+              {pay.ready ? "Fully settled. Every share is covered." : <>Covered {rupees(pay.covered)} · Remaining {rupees(pay.remaining)}{pay.pendingNames.length > 0 && <> · Pending: {pay.pendingNames.join(", ")}</>}</>}
             </p>
           </Link>
         )}
@@ -183,7 +182,7 @@ export default function SquadOverview() {
             )}
           </section>
         )}
-        {!isOrganizer && s.status === "open" && (
+        {mine && s.status !== "ordering" && (
           <button className="btn-danger w-full" onClick={() => setConfirm("leave")}><LogOut className="h-4 w-4" /> Leave squad</button>
         )}
       </aside>
@@ -211,17 +210,7 @@ export default function SquadOverview() {
       >
         <p>Everyone will be notified. This can't be undone.</p>
       </ConfirmDialog>
-      <ConfirmDialog
-        open={confirm === "leave"}
-        title="Leave this squad?"
-        confirmLabel="Leave"
-        danger
-        busy={busy}
-        onClose={() => setConfirm(null)}
-        onConfirm={() => run(() => post(`/api/squads/${s.id}/leave`), "You left the squad").then(() => navigate("/squads"))}
-      >
-        <p>Your items will be removed from the squad cart and you'll leave any shared-item rooms.</p>
-      </ConfirmDialog>
+      {confirm === "leave" && <LeaveDialog squadId={s.id} onClose={() => setConfirm(null)} onLeft={() => navigate("/squads")} />}
       <ConfirmDialog
         open={typeof confirm === "object" && confirm !== null}
         title="Remove member?"
@@ -371,5 +360,47 @@ export function SquadInvitePage() {
         <p>The current link, QR code and squad code will stop working immediately. Existing members stay.</p>
       </ConfirmDialog>
     </div>
+  );
+}
+
+/** Leaving is open to every member (organizer included). The backend says what
+ *  leaving would do and refuses it unless those warnings are confirmed. */
+function LeaveDialog({ squadId, onClose, onLeft }: { squadId: number; onClose: () => void; onLeft: () => void }) {
+  const qc = useQueryClient();
+  const check = useQuery({ queryKey: ["squad", squadId, "leave-check"], queryFn: () => api<LeaveCheck>(`/api/squads/${squadId}/leave-check`), staleTime: 0 });
+  const leave = useMutation({
+    mutationFn: () => post<{ ok: boolean; newOrganizer: string | null; cancelled: boolean }>(`/api/squads/${squadId}/leave`, { confirm: true }),
+    onSuccess: (r) => {
+      qc.invalidateQueries({ queryKey: ["squads"] });
+      qc.removeQueries({ queryKey: ["squad", squadId] });
+      toast.success(r.cancelled ? "You left, and the squad order was cancelled" : r.newOrganizer ? `You left the squad. ${r.newOrganizer} is now the organizer.` : "You left the squad");
+      onLeft();
+    },
+    onError: (e) => { toast.error(errorMessage(e)); check.refetch(); },
+  });
+  const c = check.data;
+  return (
+    <Modal open onClose={onClose} title="Leave this squad?">
+      <div className="space-y-3 text-sm text-ink/90">
+        {check.isLoading && <Spinner />}
+        {check.error && <Notice tone="warn">{errorMessage(check.error)}</Notice>}
+        {c && !c.canLeave && <Notice tone="warn">{c.reason}</Notice>}
+        {c?.canLeave && (
+          <>
+            {c.outstanding > 0 && <Notice tone="warn">You have an outstanding payment of <b>{rupees(c.outstanding)}</b> on this squad order.</Notice>}
+            {c.warnings.length > 0 ? (
+              <ul className="list-disc space-y-1 pl-5">{c.warnings.map((w) => <li key={w}>{w}</li>)}</ul>
+            ) : <p>You'll stop getting updates about this squad.</p>}
+            <p className="text-muted">The squad's history (orders, bills and payment records) is kept.</p>
+          </>
+        )}
+      </div>
+      <div className="mt-5 flex justify-end gap-2">
+        <button className="btn-outline" onClick={onClose} disabled={leave.isPending}>Cancel</button>
+        <button className="btn bg-red-600 text-white hover:bg-red-700" disabled={!c?.canLeave || leave.isPending} onClick={() => leave.mutate()}>
+          {leave.isPending && <Spinner className="h-4 w-4 text-white" />} Leave squad
+        </button>
+      </div>
+    </Modal>
   );
 }

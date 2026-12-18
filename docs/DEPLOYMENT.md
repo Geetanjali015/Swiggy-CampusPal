@@ -137,11 +137,11 @@ Lists are paginated: notifications use keyset paging with `before`, and the squa
 | `deadline_reminders` | every 5 min | Warns members 30 min before the order deadline: open carts get "add your items", locked carts get "pay your share". Deduplicated per deadline. |
 | `refresh_live_orders` | every 30 s | Reads Swiggy tracking for placed orders, at most every 45 s per order, and only under a lock. |
 | `refresh_order_tracking` | 60 s after a Swiggy order is confirmed | First tracking read for that order. |
-| `cleanup` | hourly | Deletes expired OAuth states and reset tokens and outbox rows done for over 14 days. Expires (with an audit entry) reported payments the organizer never verified within 24 h. |
+| `cleanup` | hourly | Deletes expired OAuth states and reset tokens and outbox rows done for over 14 days. |
 | `heartbeat` | every 30 s | Writes a liveness key (shown in `/readyz`) and logs queue depth and outbox backlog. |
 
 - **Outbox events** are written in the same transaction as the change they describe:
-  - `squad.locked`, `payment.verified`, `contributions.cleared`;
+  - `squad.locked`, `payment.acknowledged`, `payments.reset`, `contributions.cleared`;
   - `order.confirmed`, `order.status_changed`, `order.delivered`.
 - **Placing a Swiggy order is never a background job and is never retried.** It stays a synchronous, single-flight request (`claim_checkout`), confirmed by the organizer in the UI.
 - **No job ever marks a payment as paid.**
@@ -151,16 +151,16 @@ Lists are paginated: notifications use keyset paging with `before`, and the squa
 ## 7. Member contributions: no payment gateway
 
 CamPal does not collect money.
-- **How a share gets paid:** members pay the organizer directly (UPI or cash, outside CamPal) and report it; the organizer confirms receipt.
-- **What the backend requires:** checkout is refused until every member's share of the approved bill is verified (`require_all_paid`).
-- **Concurrency safety:** every change locks the contribution row (`SELECT … FOR UPDATE`).
+- **How a share gets paid:** members settle among themselves outside CamPal, then record a **demo acknowledgement** (`POST /api/squads/{id}/payments/acknowledge`) for their own share and/or other members' shares. These are self-reported and labelled as demo confirmations everywhere; no money moves through the application.
+- **What the backend requires:** checkout is refused until every member's share of the approved bill is fully covered and the covered amounts equal the bill total (`require_all_paid`).
+- **Concurrency safety:** contribution rows are locked (`SELECT … FOR UPDATE`) and each increment is a guarded `UPDATE` that can't exceed the share, so two members covering the same balance can't over-pay it.
 - **Audit trail:** every change is recorded in the append-only `payment_audit_events` table (who, what, from which status to which, how much).
 - **Missing integration (documented, not faked).** Automatic collection would need a real provider (Razorpay, Cashfree, …). That means:
   - creating payment orders server-side;
   - verifying the provider's **signed webhook** in a new endpoint;
-  - writing `payment.verified` through the same `verify_payment` path.
+  - recording the provider-confirmed payment through the same `acknowledge` path, with a provider method instead of `demo_ack`.
 
-  `PAYMENT_PROVIDER=manual` is the only supported value today. There is no simulated gateway and no "mark as paid" shortcut.
+  `PAYMENT_PROVIDER=manual` is the only supported value today. There is no simulated gateway; the only way a share is covered is a member's own, labelled demo acknowledgement.
 
 ## 8. Cloudflare
 

@@ -97,11 +97,18 @@ def main() -> None:
     call("POST", f"/api/squads/{sid}/bill/approve-estimate", aditi, expect=(200, 409))  # approved at lock
     opts = call("GET", f"/api/squads/{sid}/checkout/demo/options", aditi)
     key = opts["options"][0]["key"]
-    # pay before ordering: blocked until every member's share is verified
+    # pay before ordering: blocked until every share is covered (demo acknowledgements; no money moves)
     call("POST", f"/api/squads/{sid}/checkout/demo/place", aditi, json={"choice_key": key, "confirm": True}, expect=409)
-    call("POST", f"/api/squads/{sid}/payments/me/report", priya, json={"reference": "UPI to Aditi"})
-    call("POST", f"/api/squads/{sid}/payments/{ids[1]}/verify", aditi, json={"received": True})
-    call("POST", f"/api/squads/{sid}/payments/{ids[2]}/verify", aditi, json={"received": True})  # Rahul paid cash
+    pay = call("GET", f"/api/squads/{sid}/payments", rahul)
+    assert sum(m["amountDue"] for m in pay["members"]) == pay["total"], "shares must add up to the total"
+    due = {m["userId"]: m["remaining"] for m in pay["members"]}
+
+    def ack(who, covers):
+        return call("POST", f"/api/squads/{sid}/payments/acknowledge", who,
+                    json={"bill_id": pay["billId"], "covers": [{"user_id": u, "amount": due[u]} for u in covers]})
+
+    ack(aditi, [ids[0]])
+    ack(priya, [ids[1], ids[2]])  # Priya covers her own share and Rahul's
     pay = call("GET", f"/api/squads/{sid}/payments", rahul)
     assert pay["summary"]["ready"], pay["summary"]
     call("POST", f"/api/squads/{sid}/checkout/demo/place", aditi, json={"choice_key": key, "confirm": False}, expect=(400, 422, 428))

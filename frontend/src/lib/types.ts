@@ -146,12 +146,17 @@ export interface Invite {
 
 export type SquadStatus = "open" | "locked" | "ordering" | "ordered" | "completed" | "cancelled";
 
+/** Progress of the squad's demo payment confirmations (amounts in paise). */
 export interface PaymentSummary {
   open: boolean;
   billId: number | null;
+  total: number;
   paidCount: number;
+  pendingCount: number;
   memberCount: number;
+  /** every share is fully covered and the covered amounts equal the bill total */
   ready: boolean;
+  covered: number;
   collected: number;
   remaining: number;
   pendingNames: string[];
@@ -479,14 +484,30 @@ export interface SwiggyCart {
   [k: string]: unknown;
 }
 
-export type ContributionStatus = "organizer" | "pending" | "initiated" | "paid" | "failed" | "expired";
+/** pending: nothing covered · partial: part covered · paid: fully covered (by the member) ·
+ *  on_behalf: fully covered, with at least part paid by other members */
+export type ContributionStatus = "pending" | "partial" | "paid" | "on_behalf";
+
+/** One demo payment acknowledgement towards a member's share. */
+export interface Coverage {
+  transactionId: number;
+  payerId: number | null;
+  payerName: string;
+  amount: number;
+  kind: "self" | "on_behalf";
+  method: string;
+  at: string;
+}
 
 export interface PaymentTxn {
   id: number;
   amount: number;
-  status: "initiated" | "verified" | "rejected" | "expired";
+  status: "confirmed" | "voided" | "initiated" | "verified" | "rejected" | "expired";
   reference: string | null;
   method: string;
+  kind: "self" | "on_behalf";
+  payerId: number | null;
+  payerName: string;
   createdAt: string;
   resolvedAt: string | null;
 }
@@ -495,26 +516,56 @@ export interface ContributionRow {
   userId: number;
   name: string;
   avatarUrl: string | null;
+  isOrganizer: boolean;
   items: number;
   charges: number;
   discount: number;
   lines: BillMemberLine[];
+  ownItems: number;
+  sharedItems: number;
   amountDue: number;
   amountPaid: number;
+  covered: number;
   balance: number;
+  remaining: number;
   refundDue: number;
   status: ContributionStatus;
+  coveredBy: Coverage[];
   transactions: PaymentTxn[];
 }
 
 export interface SquadPayments {
   squadStatus: SquadStatus;
-  method: "manual";
+  method: "demo_ack";
+  /** always true: CamPal records confirmations, it never moves money */
+  demo: true;
   organizer: { id: number; name: string; phone: string | null };
   summary: PaymentSummary;
   total: number | null;
+  billId: number | null;
+  bill: BillSnapshot | null;
+  canConfirm: boolean;
   members: ContributionRow[];
   isOrganizer: boolean;
+  viewerId: number;
+}
+
+export interface LeaveCheck {
+  canLeave: boolean;
+  reason: string | null;
+  warnings: string[];
+  newOrganizer: string | null;
+  cancelsSquad: boolean;
+  unlocksCart: boolean;
+  outstanding: number;
+}
+
+export interface DeleteCheck {
+  canDelete: boolean;
+  reason: string | null;
+  name: string;
+  warnings: string[];
+  memberCount: number;
 }
 
 export interface SquadHistory {

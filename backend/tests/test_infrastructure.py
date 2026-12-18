@@ -17,7 +17,7 @@ from app.core.locks import LockTimeout, distributed_lock
 from app.models import Notification, OutboxEvent, PaymentAuditEvent, Squad
 from app.services import cache
 from tests.conftest import login
-from tests.test_pay_first_and_groups import _add, _squad_with
+from tests.test_pay_first_and_groups import _add, _pay_own, _squad_with
 
 
 @pytest.fixture()
@@ -167,9 +167,8 @@ def _lock_and_pay(client, users):
     _add(client, sid, hs[1], plain[1])
     _add(client, sid, hs[2], plain[2])
     assert client.post(f"/api/squads/{sid}/lock", headers=hs[0]).status_code == 200
-    for i in (1, 2):
-        assert client.post(f"/api/squads/{sid}/payments/me/report", headers=hs[i], json={"reference": "UPI"}).status_code == 200
-        assert client.post(f"/api/squads/{sid}/payments/{ids[i]}/verify", headers=hs[0], json={"received": True}).status_code == 200
+    for h, uid in zip(hs, ids):
+        assert _pay_own(client, sid, h, uid).status_code == 200
     return sid, hs, ids
 
 
@@ -178,13 +177,12 @@ def test_outbox_events_written_with_the_change(client, users, db):
     types = [e.event_type for e in db.scalars(select(OutboxEvent).where(
         OutboxEvent.aggregate_type == "squad", OutboxEvent.aggregate_id == sid))]
     assert types.count("squad.locked") == 1
-    assert types.count("payment.verified") == 2
-    assert types.count("contributions.cleared") == 1  # exactly once, after the last payment
+    assert types.count("payment.acknowledged") == 3
+    assert types.count("contributions.cleared") == 1  # exactly once, after the last share is covered
 
     audit = db.scalars(select(PaymentAuditEvent).where(PaymentAuditEvent.squad_id == sid)).all()
-    actions = sorted(a.action for a in audit)
-    assert actions.count("reported") == 2 and actions.count("verified") == 2
-    assert all(a.actor_id is not None for a in audit if a.action in ("reported", "verified"))
+    acks = [a for a in audit if a.action == "acknowledged"]
+    assert len(acks) == 3 and all(a.actor_id == a.member_id for a in acks)
 
     # the phase of the checkout state machine is derived, never stored separately
     phase = client.get(f"/api/squads/{sid}", headers=hs[0]).json()["phase"]
@@ -242,7 +240,7 @@ def test_payment_reminder_is_deduplicated_and_state_checked(client, users, db):
         _add(client, sid, hs[i], plain[i])
     client.post(f"/api/squads/{sid}/lock", headers=hs[0])
     locked_at = db.get(Squad, sid).cart_snapshot["lockedAt"]
-    assert _payment_reminder(sid, locked_at) == 2  # two members haven't paid
+    assert _payment_reminder(sid, locked_at) == 3  # no share is covered yet (the organizer's included)
     assert _payment_reminder(sid, locked_at) == 0  # a re-run sends nothing new
     assert _payment_reminder(sid, "some-older-lock") == 0  # stale job after an unlock/relock
     n = db.scalar(select(Notification).where(Notification.dedupe_key == f"payreminder:{sid}:{locked_at}"))

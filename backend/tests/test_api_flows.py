@@ -197,13 +197,21 @@ def test_full_demo_squad_flow(client, users):
 
     # pay before ordering: the bill is approved at lock and every member pays first
     s = client.get(f"/api/squads/{sid}", headers=a).json()
-    assert s["payments"]["open"] and s["payments"]["paidCount"] == 1 and s["payments"]["memberCount"] == 3
+    assert s["payments"]["open"] and s["payments"]["paidCount"] == 0 and s["payments"]["memberCount"] == 3
     assert client.post(f"/api/squads/{sid}/checkout/demo/place", headers=a, json={"choice_key": "demo_cod", "confirm": True}).status_code == 409
-    assert client.post(f"/api/squads/{sid}/payments/me/report", headers=b, json={"reference": "UPI 123"}).status_code == 200
-    assert client.post(f"/api/squads/{sid}/payments/{ib}/verify", headers=c, json={"received": True}).status_code == 403
-    assert client.post(f"/api/squads/{sid}/payments/{ib}/verify", headers=a, json={"received": True}).status_code == 200
+    pay = client.get(f"/api/squads/{sid}/payments", headers=b).json()
+    due = {m["userId"]: m["amountDue"] for m in pay["members"]}
+    assert sum(due.values()) == pay["total"] == pay["bill"]["total"]
+
+    def ack(h, covers):
+        return client.post(f"/api/squads/{sid}/payments/acknowledge", headers=h,
+                           json={"bill_id": pay["billId"], "covers": [{"user_id": u, "amount": x} for u, x in covers]})
+
+    assert ack(b, [(ib, due[ib])]).status_code == 200                                   # own share
+    assert ack(c, [(ib, due[ib])]).status_code == 409                                   # already covered
     assert client.post(f"/api/squads/{sid}/checkout/demo/place", headers=a, json={"choice_key": "demo_cod", "confirm": True}).status_code == 409
-    assert client.post(f"/api/squads/{sid}/payments/{ic}/verify", headers=a, json={"received": True}).status_code == 200  # cash received
+    ia = next(u for u in due if u not in (ib, ic))
+    assert ack(a, [(ia, due[ia]), (ic, due[ic])]).status_code == 200                    # own + on behalf of c
     assert client.post(f"/api/squads/{sid}/checkout/demo/place", headers=b, json={"choice_key": "demo_cod", "confirm": True}).status_code == 403
     assert client.post(f"/api/squads/{sid}/checkout/demo/place", headers=a, json={"choice_key": "demo_cod", "confirm": False}).status_code == 428
     order = client.post(f"/api/squads/{sid}/checkout/demo/place", headers=a, json={"choice_key": "demo_cod", "confirm": True}).json()
@@ -212,7 +220,7 @@ def test_full_demo_squad_flow(client, users):
 
     # receipts stay visible after the order; there is no post-order settlement to chase
     paid = client.get(f"/api/squads/{sid}/payments", headers=b).json()
-    assert all(m["status"] in ("paid", "organizer") for m in paid["members"])
+    assert {m["userId"]: m["status"] for m in paid["members"]} == {ia: "paid", ib: "paid", ic: "on_behalf"}
     assert client.get(f"/api/squads/{sid}/settlements", headers=b).json()["items"] == []
     acts = client.get(f"/api/squads/{sid}/activity", headers=c).json()
     assert len(acts) > 5
@@ -225,10 +233,13 @@ def test_leave_removes_own_items(client, users):
     code = client.get(f"/api/squads/{sid}/invite", headers=a).json()["joinCode"]
     client.post(f"/api/invites/code/{code}/join", headers=b)
     client.post(f"/api/squads/{sid}/cart", headers=b, json={"item_id": str(plain["id"])})
-    assert client.post(f"/api/squads/{sid}/leave", headers=b).status_code == 200
+    assert client.post(f"/api/squads/{sid}/leave", headers=b).status_code == 428                 # warned first
+    assert client.post(f"/api/squads/{sid}/leave", headers=b, json={"confirm": True}).status_code == 200
     cart = client.get(f"/api/squads/{sid}/cart", headers=a).json()
     assert cart["items"] == []
-    assert client.post(f"/api/squads/{sid}/leave", headers=a).status_code in (400, 409)  # organizer can't just leave
+    check = client.get(f"/api/squads/{sid}/leave-check", headers=a).json()
+    assert check["cancelsSquad"] is True                                                         # last member
+    assert client.post(f"/api/squads/{sid}/leave", headers=a, json={"confirm": True}).status_code == 200
 
 
 def test_personal_demo_order_and_reorder(client, users):

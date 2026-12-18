@@ -1,28 +1,42 @@
-"""Member contributions: every member clears their share BEFORE the organizer
+"""Member contributions: every member's share is covered BEFORE the organizer
 places the order.
 
-CamPal has no payment gateway. A member pays the organizer directly (UPI or
-cash, outside CamPal) and records it here; the payment only counts once the
-organizer verifies receiving it. Nothing is ever marked paid just because a
-member pressed a button, and checkout is refused by the backend until every
-member's share for the approved bill is verified.
+CamPal moves no money and has no payment gateway. Members pay each other outside
+the app and record a **demo payment acknowledgement** here. An acknowledgement
+is a member's own statement that they paid, not proof of a financial
+transaction, and it is labelled as such everywhere. Each one records:
 
-Statuses (per member):
-  organizer  the organizer's own share (they pay the restaurant at checkout)
-  pending    nothing paid yet, or a top-up is needed after the bill changed
-  initiated  the member says they paid; waiting for the organizer to verify
-  paid       verified by the organizer (amount paid covers the amount due)
-  failed     the organizer did not receive the payment the member reported
-  expired    a reported payment is no longer valid (the bill changed, or it
-             was not verified in time); the member reports it again
+  * whose share it covers (the beneficiary, ``PaymentTransaction.user_id``)
+  * who confirmed covering it (the payer, ``PaymentTransaction.payer_id``)
+  * the amount, the time, the bill it was made against
+  * the type: their own share (``self``) or paid on behalf of someone (``on_behalf``)
+
+Any member can cover any other member's outstanding share, fully or in part,
+and several members can each cover part of the same share. A share is only
+"paid" once the whole amount is covered.
+
+The backend is the only source of truth. Amounts come from the immutable
+approved bill snapshot (never the editable cart), an acknowledgement can never
+push a share past what is owed (a guarded atomic UPDATE, safe under concurrent
+requests), and checkout is refused until every share is fully covered and the
+covered amounts add up to the bill total exactly.
+
+If the bill changes (the cart is unlocked, a member leaves, the Swiggy bill is
+re-approved with different amounts), the affected acknowledgements are voided,
+not deleted, and members confirm again against the new amounts.
+
+Contribution status (derived from the amounts):
+  pending    nothing covered yet
+  partial    part of the share is covered
+  paid       fully covered, all of it by the member themself
+  on_behalf  fully covered, at least partly by another member
 """
 
 from __future__ import annotations
 
-from datetime import timedelta
-
 from fastapi import HTTPException
 from sqlalchemy import select, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.core.time import utcnow
@@ -30,12 +44,13 @@ from app.models import BillSnapshot, MemberContribution, PaymentTransaction, Squ
 from app.services import outbox
 from app.services.events import log_activity, notify, publish_squad
 
-CLAIM_TTL = timedelta(hours=24)
-CLEARED = ("organizer", "paid")
+METHOD = "demo_ack"
+ACTIVE = ("confirmed", "verified")  # verified = older organizer-verified payments
+OPEN_OLD = ("initiated",)  # older reported-but-unverified payments
 
 
 def _rs(paise: int) -> str:
-    return f"₹{paise / 100:.2f}".replace(".00", "")
+    return f"₹{paise / 100:,.2f}".replace(".00", "")
 
 
 def contributions(db: Session, squad: Squad) -> list[MemberContribution]:
@@ -43,130 +58,153 @@ def contributions(db: Session, squad: Squad) -> list[MemberContribution]:
                            .order_by(MemberContribution.user_id)))
 
 
-def _open_txn(db: Session, c: MemberContribution) -> PaymentTransaction | None:
-    return db.scalar(select(PaymentTransaction).where(PaymentTransaction.contribution_id == c.id,
-                                                      PaymentTransaction.status == "initiated"))
+def _txns(db: Session, squad: Squad) -> list[PaymentTransaction]:
+    return list(db.scalars(select(PaymentTransaction).where(PaymentTransaction.squad_id == squad.id)
+                           .order_by(PaymentTransaction.id)))
 
 
-def _settle_status(db: Session, c: MemberContribution, squad: Squad) -> None:
-    if c.user_id == squad.organizer_id:
-        c.status = "organizer"
-    elif c.amount_paid_paise >= c.amount_due_paise:
-        c.status = "paid"
-    elif _open_txn(db, c) is not None:
-        c.status = "initiated"
-    elif c.status not in ("failed", "expired"):
-        c.status = "pending"
+def _payer_id(t: PaymentTransaction) -> int:
+    return t.payer_id or t.user_id
+
+
+def derive_status(c: MemberContribution, active: list[PaymentTransaction]) -> str:
+    if c.amount_due_paise <= 0 or c.amount_paid_paise >= c.amount_due_paise:
+        return "on_behalf" if any(_payer_id(t) != c.user_id for t in active) else "paid"
+    return "partial" if c.amount_paid_paise > 0 else "pending"
+
+
+def _active_for(db: Session, c: MemberContribution) -> list[PaymentTransaction]:
+    return list(db.scalars(select(PaymentTransaction).where(PaymentTransaction.contribution_id == c.id,
+                                                            PaymentTransaction.status.in_(ACTIVE))))
+
+
+def _void(db: Session, squad: Squad, c: MemberContribution, actor: User | None, reason: str) -> list[PaymentTransaction]:
+    """Void every acknowledgement on this share (kept for the audit trail) and
+    reset what is covered. Returns the voided records."""
+    voided = list(db.scalars(select(PaymentTransaction).where(
+        PaymentTransaction.contribution_id == c.id, PaymentTransaction.status.in_(ACTIVE + OPEN_OLD))))
+    now = utcnow()
+    for t in voided:
+        t.status, t.resolved_at = "voided", now
+        t.reference = ((t.reference + " · ") if t.reference else "") + f"Voided: {reason}"
+        outbox.audit_payment(db, squad_id=squad.id, contribution=c, actor_id=actor.id if actor else None,
+                             action="voided", from_status=c.status, to_status="pending", amount_paise=t.amount_paise,
+                             transaction=t)
+    c.amount_paid_paise = 0
+    c.status = "pending"
+    return voided
+
+
+def _notify_reset(db: Session, squad: Squad, voided: list[PaymentTransaction], why: str) -> None:
+    affected = {t.user_id for t in voided} | {_payer_id(t) for t in voided}
+    users = [m.user for m in squad.members if m.user_id in affected and m.status == "active"]
+    notify(db, users, "payment_pending", f"{squad.name}: payment confirmations reset",
+           f"{why} Check the new split and confirm again once it's ready.",
+           link=f"/squads/{squad.id}/payments", squad_id=squad.id)
+    log_activity(db, squad, None, "payments_reset",
+                 f"Payment confirmations were reset: {why.rstrip('.').lower()}. Everyone confirms again against the new bill.")
+    outbox.emit(db, outbox.PAYMENTS_RESET, "squad", squad.id, {"voided": len(voided)})
 
 
 def open_collection(db: Session, squad: Squad, snap: BillSnapshot, actor: User) -> None:
-    """Start (or re-price) collection for an approved bill. Verified payments
-    are kept as credit; a reported payment for an amount that no longer
-    matches expires and the member reports the new amount."""
+    """Start (or re-price) collection for an approved bill snapshot. A member
+    whose amount changed (or whose earlier bill was withdrawn) has their
+    acknowledgements voided and confirms again; unchanged shares keep theirs."""
     by_user = {c.user_id: c for c in contributions(db, squad)}
-    changed: list[User] = []
+    voided: list[PaymentTransaction] = []
     for a in snap.allocations:
         c = by_user.pop(a.user_id, None)
         if c is None:
             c = MemberContribution(squad_id=squad.id, user_id=a.user_id, amount_paid_paise=0, status="pending")
             db.add(c)
             db.flush()
-        elif c.amount_due_paise != a.total_paise and c.user_id != squad.organizer_id:
-            changed.append(c.user)
-        before_status, reopened = c.status, c.bill_id is not None
+        reopened = c.bill_id is not None
+        if c.bill_id is None or c.amount_due_paise != a.total_paise:
+            voided += _void(db, squad, c, actor, "the bill changed")
+        before = c.status
         c.bill_id = snap.id
         c.amount_due_paise = a.total_paise
-        txn = _open_txn(db, c)
-        if txn is not None and txn.amount_paise != max(c.amount_due_paise - c.amount_paid_paise, 0):
-            txn.status, txn.resolved_at = "expired", utcnow()
-            c.status = "expired"
-        _settle_status(db, c, squad)
+        c.status = derive_status(c, _active_for(db, c))
         outbox.audit_payment(db, squad_id=squad.id, contribution=c, actor_id=actor.id,
                              action="repriced" if reopened else "opened",
-                             from_status=before_status, to_status=c.status, amount_paise=c.amount_due_paise)
-    for c in by_user.values():  # no longer part of this bill
+                             from_status=before, to_status=c.status, amount_paise=c.amount_due_paise)
+    for c in by_user.values():  # no longer part of this bill (e.g. left the squad)
+        voided += _void(db, squad, c, actor, "no longer part of the bill")
         c.bill_id, c.amount_due_paise = snap.id, 0
-        _settle_status(db, c, squad)
+        c.status = "paid"
     db.flush()
-    payers = [c for c in contributions(db, squad) if c.status not in CLEARED]
-    if payers:
-        log_activity(db, squad, actor, "payments_opened",
-                     f"Payments opened: {len(payers)} member{'s' if len(payers) != 1 else ''} to pay before the order is placed")
-    if changed:
-        notify(db, changed, "payment_pending", f"{squad.name}: your share changed",
-               "The bill was updated. Check what you owe before the order is placed.",
+    if voided:
+        _notify_reset(db, squad, voided, "The bill changed.")
+    payers = [c for c in contributions(db, squad) if c.bill_id == snap.id and c.amount_due_paise > 0]
+    log_activity(db, squad, actor, "payments_opened",
+                 f"Payment split ready: {_rs(snap.total_paise)} across {len(payers)} member{'s' if len(payers) != 1 else ''}. "
+                 "Every share must be covered before the order is placed.")
+    for c in payers:
+        if c.amount_paid_paise >= c.amount_due_paise:
+            continue
+        notify(db, [c.user], "payment_pending", f"{squad.name}: your share is {_rs(c.amount_due_paise)}",
+               "Check the payment split and confirm once you've paid your share.",
                link=f"/squads/{squad.id}/payments", squad_id=squad.id)
-    notify(db, [c.user for c in payers if c.user not in changed], "payment_pending", f"{squad.name}: pay your share",
-           "Pay the organizer so they can place the order.", link=f"/squads/{squad.id}/payments", squad_id=squad.id)
 
 
-def suspend_collection(db: Session, squad: Squad) -> None:
-    """The cart was unlocked: amounts are unknown until it is locked again.
-    Verified payments stay as credit; unverified reports expire."""
+def suspend_collection(db: Session, squad: Squad, actor: User | None = None, why: str = "The cart was unlocked.") -> None:
+    """The approved bill was withdrawn (cart unlocked, squad cancelled or
+    deleted): amounts are unknown, so every acknowledgement is voided."""
+    voided: list[PaymentTransaction] = []
     for c in contributions(db, squad):
         before = c.status
-        txn = _open_txn(db, c)
-        if txn is not None:
-            txn.status, txn.resolved_at = "expired", utcnow()
+        voided += _void(db, squad, c, actor, why.rstrip(".").lower())
         c.bill_id = None
-        if c.user_id != squad.organizer_id:
-            c.status = "expired" if txn is not None else "pending"
-        outbox.audit_payment(db, squad_id=squad.id, contribution=c, action="suspended", from_status=before,
-                             to_status=c.status, transaction=txn)
+        outbox.audit_payment(db, squad_id=squad.id, contribution=c, actor_id=actor.id if actor else None,
+                             action="suspended", from_status=before, to_status=c.status)
+    db.flush()
+    if voided:
+        _notify_reset(db, squad, voided, why)
 
 
-def _expire_stale(db: Session, squad: Squad) -> None:
-    now = utcnow()
-    for c in contributions(db, squad):
-        txn = _open_txn(db, c)
-        if txn is not None and now - txn.created_at > CLAIM_TTL:
-            txn.status, txn.resolved_at = "expired", now
-            outbox.audit_payment(db, squad_id=squad.id, contribution=c, action="expired", from_status=c.status,
-                                 to_status="expired", amount_paise=txn.amount_paise, transaction=txn)
-            c.status = "expired"
-
-
-def summary(db: Session, squad: Squad, snap: BillSnapshot | None, *, commit: bool = True) -> dict:
-    """Payment progress for the approved bill. ``ready`` = every member cleared.
-    Pass ``commit=False`` inside a larger transaction (it then only flushes)."""
-    if squad.status in ("locked",):
-        _expire_stale(db, squad)
-        db.commit() if commit else db.flush()
-    rows = [c for c in contributions(db, squad) if snap is None or c.bill_id == snap.id]
-    if snap is None:
-        rows = []
-    payers = [c for c in rows if c.amount_due_paise > 0 or c.user_id == squad.organizer_id]
-    cleared = [c for c in payers if c.status in CLEARED]
-    due = sum(c.amount_due_paise for c in payers if c.user_id != squad.organizer_id)
-    collected = sum(min(c.amount_paid_paise, c.amount_due_paise) for c in payers if c.user_id != squad.organizer_id)
+def summary(db: Session, squad: Squad, snap: BillSnapshot | None) -> dict:
+    """Payment progress for the approved bill. ``ready`` = every allocated share
+    is fully covered AND the covered amounts add up to the bill total."""
+    rows = [c for c in contributions(db, squad) if snap is not None and c.bill_id == snap.id]
+    payers = [c for c in rows if c.amount_due_paise > 0]
+    paid = [c for c in payers if c.amount_paid_paise >= c.amount_due_paise]
+    due = sum(c.amount_due_paise for c in payers)
+    covered = sum(min(c.amount_paid_paise, c.amount_due_paise) for c in payers)
+    total = snap.total_paise if snap else 0
+    ready = bool(snap) and bool(payers) and len(paid) == len(payers) and due == total and covered == total
     return {
         "open": snap is not None,
         "billId": snap.id if snap else None,
-        "paidCount": len(cleared),
+        "total": total,
+        "paidCount": len(paid),
+        "pendingCount": len(payers) - len(paid),
         "memberCount": len(payers),
-        "ready": snap is not None and bool(payers) and len(cleared) == len(payers),
-        "collected": collected,
-        "remaining": due - collected,
-        "pendingNames": [c.user.name for c in payers if c.status not in CLEARED],
+        "covered": covered,
+        "collected": covered,  # older name, kept for API compatibility
+        "remaining": due - covered,
+        "ready": ready,
+        "pendingNames": [c.user.name for c in payers if c.amount_paid_paise < c.amount_due_paise],
     }
 
 
 def collection_bill(db: Session, squad: Squad) -> BillSnapshot | None:
     """The approved bill members are paying against (demo estimate or Swiggy actual)."""
     kind = "estimate" if squad.restaurant_source == "demo" else "actual"
-    snap = db.scalar(select(BillSnapshot).where(
+    return db.scalar(select(BillSnapshot).where(
         BillSnapshot.squad_id == squad.id, BillSnapshot.kind == kind, BillSnapshot.superseded.is_(False),
         BillSnapshot.approved_at.is_not(None)).order_by(BillSnapshot.id.desc()))
-    return snap
+
+
+def waiting_message(s: dict) -> str:
+    return (f"Waiting for squad payments: {s['paidCount']} of {s['memberCount']} members have confirmed their "
+            f"contributions. The order will be placed once the remaining {_rs(s['remaining'])} is covered.")
 
 
 def require_all_paid(db: Session, squad: Squad, snap: BillSnapshot) -> None:
-    """Backend gate for checkout: every member's share of THIS bill is verified."""
+    """Backend gate for checkout: every member's share of THIS bill is fully covered."""
     s = summary(db, squad, snap)
     if not s["ready"]:
-        names = ", ".join(s["pendingNames"]) or "some members"
-        raise HTTPException(409, f"{s['paidCount']} / {s['memberCount']} members paid. "
-                                 f"Waiting for {names} before the order can be placed.")
+        raise HTTPException(409, waiting_message(s))
 
 
 def claim_checkout(db: Session, squad: Squad) -> None:
@@ -183,130 +221,189 @@ def claim_checkout(db: Session, squad: Squad) -> None:
 # --------------------------------------------------------------- actions
 
 
-def _mine(db: Session, squad: Squad, user_id: int, *, lock: bool = False) -> MemberContribution:
-    """The member's contribution. ``lock`` takes a row lock (SELECT ... FOR
-    UPDATE on PostgreSQL) so two concurrent requests can't both apply."""
-    q = select(MemberContribution).where(MemberContribution.squad_id == squad.id,
-                                         MemberContribution.user_id == user_id)
-    if lock:
-        q = q.with_for_update(of=MemberContribution)  # lock the row, not the eagerly-joined user
-        db.expire_all()  # re-read state committed by a request we waited for
-    c = db.scalar(q)
-    if c is None or c.bill_id is None:
-        raise HTTPException(409, "Payments open once the organizer locks the cart and approves the bill")
-    return c
-
-
-def _require_collecting(squad: Squad) -> None:
+def acknowledge(db: Session, squad: Squad, payer: User, bill_id: int, covers: list[tuple[int, int]]) -> None:
+    """Record demo payment acknowledgements by ``payer``: ``covers`` is a list of
+    (member user id, amount in paise), the payer's own share and/or other
+    members' shares. All or nothing: if any amount is no longer outstanding,
+    nothing is recorded."""
     if squad.status != "locked":
-        raise HTTPException(409, "Payments can only change while the locked cart is waiting to be ordered")
+        raise HTTPException(409, "Payments can only be confirmed while the locked cart is waiting to be ordered")
+    snap = collection_bill(db, squad)
+    if snap is None:
+        raise HTTPException(409, "Payments open once the bill for the locked cart is ready")
+    if bill_id != snap.id:
+        raise HTTPException(409, "The bill changed since you opened it. Review the new amounts before confirming.")
+    if not covers:
+        raise HTTPException(422, "Choose whose share you are covering")
+    if len({uid for uid, _ in covers}) != len(covers):
+        raise HTTPException(422, "Each member can appear only once")
+    if any(amount <= 0 for _, amount in covers):
+        raise HTTPException(422, "Amounts must be more than ₹0")
 
+    db.expire_all()  # read what concurrent requests have committed
+    rows = {c.user_id: c for c in db.scalars(
+        select(MemberContribution)
+        .where(MemberContribution.squad_id == squad.id, MemberContribution.user_id.in_([u for u, _ in covers]))
+        .order_by(MemberContribution.id)
+        .with_for_update(of=MemberContribution))}  # row locks on PostgreSQL, always in id order
+    now = utcnow()
+    done: list[tuple[MemberContribution, PaymentTransaction]] = []
+    for uid, amount in covers:
+        c = rows.get(uid)
+        whose = "your" if uid == payer.id else (f"{c.user.name}'s" if c else "this member's")
+        if c is None or c.bill_id != snap.id or c.amount_due_paise <= 0:
+            raise HTTPException(404, f"{whose[0].upper()}{whose[1:]} share isn't part of this bill")
+        remaining = c.amount_due_paise - c.amount_paid_paise
+        if remaining <= 0:
+            raise HTTPException(409, f"{whose[0].upper()}{whose[1:]} share is already fully covered")
+        if amount > remaining:
+            raise HTTPException(409, f"Only {_rs(remaining)} of {whose} share is still outstanding")
+        # The guard is in the UPDATE itself, so two members covering the same
+        # balance at the same moment can never push it past what is owed.
+        try:
+            res = db.execute(
+                update(MemberContribution)
+                .where(MemberContribution.id == c.id, MemberContribution.bill_id == snap.id,
+                       MemberContribution.amount_paid_paise + amount <= MemberContribution.amount_due_paise)
+                .values(amount_paid_paise=MemberContribution.amount_paid_paise + amount)
+                .execution_options(synchronize_session=False))
+        except OperationalError:  # SQLite: another write won the race
+            db.rollback()
+            raise HTTPException(409, "Another payment was being recorded at the same moment. Refresh and try again.") from None
+        if res.rowcount != 1:
+            db.rollback()
+            raise HTTPException(409, "Someone just covered part of this share. Refresh to see what's still outstanding.")
+        db.refresh(c)
+        before = c.status
+        txn = PaymentTransaction(contribution_id=c.id, squad_id=squad.id, user_id=c.user_id, payer_id=payer.id,
+                                 kind="self" if uid == payer.id else "on_behalf", bill_id=snap.id,
+                                 amount_paise=amount, method=METHOD, status="confirmed",
+                                 reference="Demo acknowledgement: no money moved through CamPal",
+                                 created_at=now, resolved_at=now, resolved_by=payer.id)
+        db.add(txn)
+        db.flush()
+        c.status = derive_status(c, _active_for(db, c))
+        outbox.audit_payment(db, squad_id=squad.id, contribution=c, actor_id=payer.id,
+                             action="acknowledged" if uid == payer.id else "covered_on_behalf",
+                             from_status=before, to_status=c.status, amount_paise=amount, transaction=txn)
+        outbox.emit(db, outbox.PAYMENT_ACKNOWLEDGED, "squad", squad.id,
+                    {"memberId": c.user_id, "payerId": payer.id, "kind": txn.kind, "transactionId": txn.id},
+                    dedupe_key=f"payment.ack:{txn.id}")
+        done.append((c, txn))
 
-def report_payment(db: Session, squad: Squad, user: User, reference: str | None) -> PaymentTransaction:
-    _require_collecting(squad)
-    c = _mine(db, squad, user.id, lock=True)
-    if c.status in CLEARED:
-        raise HTTPException(409, "Your share is already cleared")
-    if _open_txn(db, c) is not None:
-        raise HTTPException(409, "You already reported this payment. Wait for the organizer to verify it.")
-    amount = c.amount_due_paise - c.amount_paid_paise
-    txn = PaymentTransaction(contribution_id=c.id, squad_id=squad.id, user_id=user.id, amount_paise=amount,
-                             method="manual", reference=(reference or "").strip() or None)
-    db.add(txn)
-    before = c.status
-    c.status = "initiated"
-    db.flush()
-    outbox.audit_payment(db, squad_id=squad.id, contribution=c, actor_id=user.id, action="reported",
-                         from_status=before, to_status="initiated", amount_paise=amount, transaction=txn)
-    log_activity(db, squad, user, "payment_initiated", f"{user.name} paid {_rs(amount)} — waiting for verification")
-    notify(db, [squad.organizer], "payment_initiated", f"{user.name} says they paid you {_rs(amount)}",
-           "Verify it once you've received the money.", link=f"/squads/{squad.id}/payments", squad_id=squad.id)
+    _announce(db, squad, payer, done, snap)
     db.commit()
     publish_squad(squad.id, "payments", "activity", "squad")
-    return txn
 
 
-def verify_payment(db: Session, squad: Squad, organizer: User, user_id: int, received: bool) -> None:
-    """Organizer confirms (or rejects) the payment a member reported. If the
-    member hasn't reported it, ``received=True`` records money the organizer
-    received directly (e.g. cash)."""
-    _require_collecting(squad)
-    c = _mine(db, squad, user_id, lock=True)
-    before = c.status
-    if c.user_id == squad.organizer_id:
-        raise HTTPException(409, "The organizer's own share is paid at checkout")
-    txn = _open_txn(db, c)
-    now = utcnow()
-    if received:
-        if c.status in CLEARED:
-            raise HTTPException(409, "Already paid")
-        if txn is None:
-            txn = PaymentTransaction(contribution_id=c.id, squad_id=squad.id, user_id=c.user_id,
-                                     amount_paise=c.amount_due_paise - c.amount_paid_paise, method="manual",
-                                     reference="Recorded by the organizer")
-            db.add(txn)
-        txn.status, txn.resolved_at, txn.resolved_by = "verified", now, organizer.id
-        c.amount_paid_paise += txn.amount_paise
-        _settle_status(db, c, squad)
-        db.flush()
-        outbox.audit_payment(db, squad_id=squad.id, contribution=c, actor_id=organizer.id, action="verified",
-                             from_status=before, to_status=c.status, amount_paise=txn.amount_paise, transaction=txn)
-        outbox.emit(db, outbox.PAYMENT_VERIFIED, "squad", squad.id,
-                    {"memberId": c.user_id, "transactionId": txn.id}, dedupe_key=f"payment.verified:{txn.id}")
-        log_activity(db, squad, organizer, "payment_verified", f"{organizer.name} verified {c.user.name}'s payment of {_rs(txn.amount_paise)}")
-        notify(db, [c.user], "payment_completed", f"{squad.name}: payment received",
-               f"{organizer.name} verified your payment of {_rs(txn.amount_paise)}.", link=f"/squads/{squad.id}/payments",
-               squad_id=squad.id)
-    else:
-        if txn is None:
-            raise HTTPException(409, "There's no reported payment to reject")
-        txn.status, txn.resolved_at, txn.resolved_by = "rejected", now, organizer.id
-        c.status = "failed"
-        outbox.audit_payment(db, squad_id=squad.id, contribution=c, actor_id=organizer.id, action="rejected",
-                             from_status=before, to_status="failed", amount_paise=txn.amount_paise, transaction=txn)
-        log_activity(db, squad, organizer, "payment_failed", f"{organizer.name} didn't receive {c.user.name}'s payment")
-        notify(db, [c.user], "payment_failed", f"{squad.name}: payment not received",
-               f"{organizer.name} hasn't received your payment of {_rs(txn.amount_paise)}. Check it and report it again.",
+def _announce(db: Session, squad: Squad, payer: User, done: list, snap: BillSnapshot) -> None:
+    """Activity feed and notifications for one acknowledgement request."""
+    for c, txn in done:
+        data = {"transactionId": txn.id, "payerId": payer.id, "memberId": c.user_id, "amount": txn.amount_paise}
+        if txn.kind == "self":
+            log_activity(db, squad, payer, "payment_confirmed",
+                         f"{payer.name} confirmed paying their {_rs(txn.amount_paise)} share", data)
+            continue
+        log_activity(db, squad, payer, "payment_covered",
+                     f"{payer.name} covered {_rs(txn.amount_paise)} on behalf of {c.user.name}", data)
+        left = c.amount_due_paise - c.amount_paid_paise
+        if left <= 0:
+            log_activity(db, squad, None, "share_covered", f"{c.user.name}'s share is now fully covered", data)
+        notify(db, [c.user], "payment_completed", f"{payer.name} covered {_rs(txn.amount_paise)} of your share",
+               f"In {squad.name}. " + ("Your share is fully covered." if left <= 0 else f"{_rs(left)} of your share is still outstanding."),
                link=f"/squads/{squad.id}/payments", squad_id=squad.id)
     db.flush()
-    snap = collection_bill(db, squad)
-    if received and snap is not None and summary(db, squad, snap, commit=False)["ready"]:
+    s = summary(db, squad, snap)
+    if s["ready"]:
+        log_activity(db, squad, None, "payments_settled",
+                     "All squad contributions have been covered. Your squad is ready to place the order.")
+        members = [m.user for m in squad.members if m.status == "active"]
+        notify(db, [u for u in members if u.id != squad.organizer_id], "payment_completed",
+               f"{squad.name}: fully settled", "Every share is covered. The organizer can now place the order.",
+               link=f"/squads/{squad.id}/payments", squad_id=squad.id)
+        notify(db, [squad.organizer], "payment_completed", f"{squad.name}: ready to place the order",
+               "Every share is covered. Review and confirm the order in checkout.",
+               link=f"/squads/{squad.id}/checkout", squad_id=squad.id)
         outbox.emit(db, outbox.CONTRIBUTIONS_CLEARED, "squad", squad.id, {"billId": snap.id},
-                    dedupe_key=f"contributions.cleared:{squad.id}:{snap.id}")
-        notify(db, [squad.organizer], "payment_completed", f"{squad.name}: everyone has paid",
-               "You can place the order now.", link=f"/squads/{squad.id}/checkout", squad_id=squad.id)
-    db.commit()
-    publish_squad(squad.id, "payments", "activity", "squad")
+                    dedupe_key=f"contributions.cleared:{squad.id}:{snap.id}:{s['covered']}")
+    else:
+        log_activity(db, squad, None, "payment_progress",
+                     f"{s['paidCount']} of {s['memberCount']} members have paid · {_rs(s['remaining'])} still to cover")
+
+
+# --------------------------------------------------------------- reading
+
+
+def _payer_name(t: PaymentTransaction, fallback: str) -> str:
+    return t.payer.name if t.payer is not None else fallback
 
 
 def detail(db: Session, squad: Squad, viewer_id: int) -> dict:
+    from app.services.squads import snapshot_dict  # avoid an import cycle
+
     snap = collection_bill(db, squad)
     allocs = {a.user_id: a for a in snap.allocations} if snap else {}
-    txns = list(db.scalars(select(PaymentTransaction).where(PaymentTransaction.squad_id == squad.id)
-                           .order_by(PaymentTransaction.id.desc())))
-    current = [c for c in contributions(db, squad) if snap is not None and c.bill_id == snap.id]
+    txns = _txns(db, squad)
+    current = [c for c in contributions(db, squad) if snap is not None and c.bill_id == snap.id and c.amount_due_paise > 0]
     out = {
         "squadStatus": squad.status,
-        "method": "manual",
+        "method": METHOD,
+        "demo": True,
         "organizer": {"id": squad.organizer.id, "name": squad.organizer.name, "phone": squad.organizer.phone},
         "summary": summary(db, squad, snap),
         "total": snap.total_paise if snap else None,
+        "billId": snap.id if snap else None,
+        "bill": snapshot_dict(db, squad, snap) if snap else None,
+        "canConfirm": squad.status == "locked" and snap is not None,
         "members": [],
         "isOrganizer": squad.organizer_id == viewer_id,
+        "viewerId": viewer_id,
     }
     for c in current:
         a = allocs.get(c.user_id)
+        mine = [t for t in txns if t.contribution_id == c.id]
+        active = [t for t in mine if t.status in ACTIVE]
+        lines = a.lines if a else []
+        covered = min(c.amount_paid_paise, c.amount_due_paise)
         out["members"].append({
             "userId": c.user_id, "name": c.user.name, "avatarUrl": c.user.avatar_url,
+            "isOrganizer": c.user_id == squad.organizer_id,
             "items": a.items_paise if a else 0, "charges": a.charges_paise if a else 0,
-            "discount": a.discount_paise if a else 0, "lines": a.lines if a else [],
-            "amountDue": c.amount_due_paise, "amountPaid": c.amount_paid_paise,
-            "balance": max(c.amount_due_paise - c.amount_paid_paise, 0),
-            "refundDue": max(c.amount_paid_paise - c.amount_due_paise, 0) if c.user_id != squad.organizer_id else 0,
-            "status": c.status,
-            "transactions": [{"id": t.id, "amount": t.amount_paise, "status": t.status, "reference": t.reference,
-                              "method": t.method, "createdAt": t.created_at.isoformat() + "Z",
-                              "resolvedAt": t.resolved_at.isoformat() + "Z" if t.resolved_at else None}
-                             for t in txns if t.contribution_id == c.id],
+            "discount": a.discount_paise if a else 0, "lines": lines,
+            "ownItems": sum(ln.get("amount_paise", 0) for ln in lines if not ln.get("shared")),
+            "sharedItems": sum(ln.get("amount_paise", 0) for ln in lines if ln.get("shared")),
+            "amountDue": c.amount_due_paise, "amountPaid": covered, "covered": covered,
+            "balance": c.amount_due_paise - covered, "remaining": c.amount_due_paise - covered,
+            "refundDue": 0,
+            "status": derive_status(c, active),
+            "coveredBy": [
+                {"transactionId": t.id, "payerId": _payer_id(t), "payerName": _payer_name(t, c.user.name),
+                 "amount": t.amount_paise, "kind": t.kind or "self",
+                 "method": "Demo acknowledgement" if t.method == METHOD else "Verified by organizer",
+                 "at": (t.resolved_at or t.created_at).isoformat() + "Z"}
+                for t in active
+            ],
+            "transactions": [
+                {"id": t.id, "amount": t.amount_paise, "status": t.status, "reference": t.reference, "method": t.method,
+                 "kind": t.kind or "self", "payerId": _payer_id(t), "payerName": _payer_name(t, c.user.name),
+                 "createdAt": t.created_at.isoformat() + "Z",
+                 "resolvedAt": t.resolved_at.isoformat() + "Z" if t.resolved_at else None}
+                for t in reversed(mine)
+            ],
         })
+    out["members"].sort(key=lambda m: (m["userId"] != viewer_id, m["name"].lower()))
     return out
+
+
+def outstanding(db: Session, squad: Squad, user_id: int) -> tuple[int, list[str]]:
+    """(what ``user_id`` still owes on the current bill, names of members who covered part of it)."""
+    snap = collection_bill(db, squad) if squad.status == "locked" else None
+    if snap is None:
+        return 0, []
+    c = db.scalar(select(MemberContribution).where(MemberContribution.squad_id == squad.id,
+                                                   MemberContribution.user_id == user_id,
+                                                   MemberContribution.bill_id == snap.id))
+    if c is None:
+        return 0, []
+    helpers = sorted({_payer_name(t, "") for t in _active_for(db, c) if _payer_id(t) != user_id} - {""})
+    return max(c.amount_due_paise - c.amount_paid_paise, 0), helpers

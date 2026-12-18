@@ -2,10 +2,11 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Check, CheckCircle2, Clock, CreditCard, RefreshCw, Tag, Wallet } from "lucide-react";
+import type { ReactNode } from "react";
 import { api, ApiError, errorMessage, post } from "@/lib/api";
 import { cx, dateTime, rupees } from "@/lib/format";
 import type { Bill, BillMemberLine, BillSnapshot, ContributionRow, ContributionStatus, Order, PaymentOptions, Settlements, Squad, SquadPayments, SwiggyCart } from "@/lib/types";
-import { Avatar, ConfirmDialog, Empty, ErrorBox, Notice, PageLoader, Spinner } from "@/components/ui";
+import { Avatar, ConfirmDialog, Empty, ErrorBox, Field, Modal, Notice, PageLoader, Spinner } from "@/components/ui";
 import { PoweredBySwiggy } from "@/components/brand";
 import { useAuth } from "@/store/auth";
 import { toast } from "@/store/toast";
@@ -122,7 +123,7 @@ export function SquadBillPage() {
 
 export function SquadCheckoutPage() {
   const { squad: s, isOrganizer } = useSquad();
-  if (!isOrganizer) return <Notice tone="info">Only the organizer places the order, after everyone has paid their share. You'll be notified when it's placed.</Notice>;
+  if (!isOrganizer) return <Notice tone="info">Only the organizer places the order, once every member's share is covered. You'll be notified when it's placed.</Notice>;
   if (s.order && !["failed", "cancelled"].includes(s.order.status)) {
     return (
       <div className="mx-auto max-w-xl space-y-4">
@@ -171,20 +172,22 @@ function PaymentsGate({ squadId, step }: { squadId: number; step: number }) {
   return (
     <section className="card space-y-3 p-5">
       <div className="flex items-center justify-between">
-        <h2 className="section-title">{step}. Collect everyone's share</h2>
+        <h2 className="section-title">{step}. Squad payments</h2>
         {ready && <CheckCircle2 className="h-5 w-5 text-veg" />}
       </div>
       {q.isLoading && <Spinner />}
-      {sum && !sum.open && <p className="text-sm text-muted">Payments open once the bill above is approved.</p>}
+      {sum && !sum.open && <p className="text-sm text-muted">The payment split opens once the bill above is approved.</p>}
       {sum?.open && (
         <>
           <PaymentProgress sum={sum} />
-          {!ready && (
+          {ready ? (
+            <p className="text-sm font-semibold text-veg">Fully settled. Every share is covered, so you can place the order.</p>
+          ) : (
             <p className="text-sm text-muted">
-              Waiting for {sum.pendingNames.join(", ")}. You can place the order once every member's payment is verified.
+              <WaitingText sum={sum} />{sum.pendingNames.length > 0 && <> Pending: {sum.pendingNames.join(", ")}.</>}
             </p>
           )}
-          <Link to={`/squads/${squadId}/payments`} className="btn-outline btn-sm">Open payments</Link>
+          <Link to={`/squads/${squadId}/payments`} className="btn-outline btn-sm">Open squad payments</Link>
         </>
       )}
     </section>
@@ -441,161 +444,343 @@ function SwiggyCheckout() {
 }
 
 // -------------------------------------------------------------- payments
+// Demo payment confirmations. CamPal never moves money: members confirm what
+// they paid (for themselves or for a friend) and the backend records it,
+// checks it against the locked bill, and gates the order on full coverage.
 
 const PAY_LABEL: Record<ContributionStatus, string> = {
-  organizer: "Organizer",
   pending: "Pending",
-  initiated: "Payment initiated",
-  paid: "Payment successful",
-  failed: "Payment failed",
-  expired: "Payment expired",
+  partial: "Partly covered",
+  paid: "Paid",
+  on_behalf: "Paid on behalf",
 };
 const PAY_TONE: Record<ContributionStatus, string> = {
-  organizer: "bg-cp-light text-muted",
-  pending: "bg-cp-peach/60 text-ink",
-  initiated: "bg-amber-50 text-amber-800",
+  pending: "bg-brand-50 text-brand-dark",
+  partial: "bg-amber-50 text-amber-800",
   paid: "bg-emerald-50 text-emerald-700",
-  failed: "bg-red-50 text-red-700",
-  expired: "bg-slate-100 text-slate-600",
+  on_behalf: "bg-emerald-50 text-emerald-700",
 };
+const settled = (st: ContributionStatus) => st === "paid" || st === "on_behalf";
 
 function PayStatus({ status }: { status: ContributionStatus }) {
   return <span key={status} className={cx("badge cp-pop whitespace-nowrap", PAY_TONE[status])}>{PAY_LABEL[status]}</span>;
 }
 
 function PaymentProgress({ sum }: { sum: SquadPayments["summary"] }) {
-  const pct = sum.memberCount ? Math.round((sum.paidCount / sum.memberCount) * 100) : 0;
+  const pct = sum.total ? Math.round((sum.covered / sum.total) * 100) : 0;
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <p className="font-display text-2xl font-extrabold text-ink">{sum.paidCount} / {sum.memberCount} <span className="text-base font-semibold text-muted">members paid</span></p>
-        <p className="text-sm text-muted">Collected <b className="text-ink">{rupees(sum.collected)}</b> · Remaining <b className="text-ink">{rupees(sum.remaining)}</b></p>
+        <p className="font-display text-xl font-bold text-ink">{sum.paidCount} of {sum.memberCount} members have paid</p>
+        <p className="text-sm text-muted">Covered <b className="text-ink">{rupees(sum.covered)}</b> of {rupees(sum.total)}</p>
       </div>
-      <div className="h-2.5 overflow-hidden rounded-full bg-cp-light" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+      <div className="h-2.5 overflow-hidden rounded-full bg-line" role="progressbar" aria-label="Squad payment progress" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
         <div className={cx("h-full rounded-full transition-[width] duration-500 ease-out", sum.ready ? "bg-veg" : "bg-brand")} style={{ width: `${pct}%` }} />
       </div>
     </div>
   );
 }
 
+function WaitingText({ sum }: { sum: SquadPayments["summary"] }) {
+  return (
+    <>
+      <b>Waiting for squad payments</b> — {sum.paidCount} of {sum.memberCount} members have confirmed their contributions. The order will be placed once the remaining share is covered.
+    </>
+  );
+}
+
+type Cover = { user_id: number; amount: number };
+
+function useAcknowledge(squadId: number, billId: number | null, onDone?: () => void) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (covers: Cover[]) => post<SquadPayments>(`/api/squads/${squadId}/payments/acknowledge`, { bill_id: billId, covers }),
+    onSuccess: (d) => {
+      qc.setQueryData(["squad", squadId, "payments"], d);
+      qc.invalidateQueries({ queryKey: ["squad", squadId] });
+      onDone?.();
+    },
+    onError: (e) => {
+      toast.error(errorMessage(e));
+      qc.invalidateQueries({ queryKey: ["squad", squadId, "payments"] }); // someone else may have paid meanwhile
+    },
+  });
+}
+
 export function SquadPaymentsPage() {
   const { squad: s } = useSquad();
   const me = useAuth((st) => st.user);
-  const qc = useQueryClient();
-  const [ref, setRef] = useState("");
   const q = usePayments(s.id);
-  const act = useMutation({
-    mutationFn: ({ path, body }: { path: string; body?: unknown }) => post<SquadPayments>(`/api/squads/${s.id}/payments/${path}`, body ?? {}),
-    onSuccess: (d) => {
-      qc.setQueryData(["squad", s.id, "payments"], d);
-      qc.invalidateQueries({ queryKey: ["squad", s.id] });
-      setRef("");
-    },
-    onError: (e) => toast.error(errorMessage(e)),
-  });
+  const [confirmOwn, setConfirmOwn] = useState(false);
+  const [payFor, setPayFor] = useState<ContributionRow | null>(null);
+  const ack = useAcknowledge(s.id, q.data?.billId ?? null, () => { setConfirmOwn(false); setPayFor(null); });
   if (q.isLoading) return <PageLoader />;
   if (q.error) return <ErrorBox error={q.error} onRetry={() => q.refetch()} />;
   const d = q.data!;
   const after = ["ordering", "ordered", "completed"].includes(s.status);
+  const header = <PaymentsHeader swiggy={s.restaurant.source === "swiggy"} />;
   if (d.members.length === 0) {
     if (after) return <LegacySettlement />;
-    if (s.status === "open") return <Notice tone="info">Payments open when the organizer locks the cart. Then everyone pays their exact share before the order is placed.</Notice>;
-    if (s.status === "cancelled") return <Notice tone="info">This order was cancelled. Nobody needs to pay.</Notice>;
-    return <Notice tone="info">The cart is locked. {s.restaurant.source === "swiggy" ? "The organizer is fetching Swiggy's final bill;" : "The organizer is finalising the bill;"} you'll be asked to pay your share next.</Notice>;
+    let msg: ReactNode;
+    if (s.status === "open") msg = "The payment split appears once the organizer locks the cart. Everyone sees their exact share before anyone pays.";
+    else if (s.status === "cancelled") msg = "This order was cancelled. Nobody needs to pay.";
+    else msg = <>The cart is locked. {s.restaurant.source === "swiggy" ? "The organizer is fetching Swiggy's final bill;" : "The organizer is finalising the bill;"} your exact share appears here next.</>;
+    return <div className="mx-auto max-w-4xl space-y-4">{header}<Notice tone="info">{msg}</Notice></div>;
   }
+  const sum = d.summary;
   const mine = d.members.find((m) => m.userId === me?.id);
-  const collecting = s.status === "locked";
+  const collecting = d.canConfirm;
+  const myOutstanding = collecting && mine ? mine.remaining : 0;
   return (
     <div className="mx-auto max-w-4xl space-y-4">
-      {collecting && d.isOrganizer ? (
-        <Notice tone="info">
-          Members pay you their share directly (UPI or cash). Confirm each payment once it reaches you. You can place the order as soon as everyone is marked paid.
+      {header}
+
+      {sum.ready ? (
+        <Notice tone="success">
+          <b>Fully settled.</b> All squad contributions have been covered.{" "}
+          {after ? "The order was placed after every share was covered." : d.isOrganizer ? "Your squad is ready to place the order." : `${d.organizer.name} can now place the order.`}
+          {!after && d.isOrganizer && <Link to={`/squads/${s.id}/checkout`} className="btn-primary btn-sm mt-2 flex w-fit">Go to checkout</Link>}
         </Notice>
       ) : collecting ? (
-        <Notice tone="info">
-          Pay <b>{d.organizer.name}</b> your share directly (UPI or cash){d.organizer.phone ? ` · ${d.organizer.phone}` : ""}. It counts once {d.organizer.name} confirms receiving it.
-          The order is placed only after every member has paid, and {d.organizer.name}'s Swiggy payment is the only payment to the restaurant.
-        </Notice>
-      ) : (
-        <Notice tone="success">Everyone paid before the order was placed. These are the payment receipts for this order.</Notice>
-      )}
-      <section className="card space-y-3 p-5">
-        <h2 className="section-title">{collecting ? "Payment progress" : "Payment receipts"}</h2>
-        <PaymentProgress sum={d.summary} />
+        <Notice tone="warn"><WaitingText sum={sum} /></Notice>
+      ) : null}
+
+      <section className="card space-y-4 p-5">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <Stat label="Total due" value={rupees(sum.total)} />
+          <Stat label="Total acknowledged" value={rupees(sum.covered)} tone="text-veg" />
+          <Stat label="Remaining" value={rupees(sum.remaining)} tone={sum.remaining ? "text-brand" : ""} />
+          <Stat label="Pending members" value={String(sum.pendingCount)} tone={sum.pendingCount ? "text-brand" : ""} />
+        </div>
+        <PaymentProgress sum={sum} />
       </section>
 
-      {mine && mine.status !== "organizer" && collecting && <MyShare row={mine} organizer={d.organizer.name} refValue={ref} setRef={setRef} busy={act.isPending} onReport={() => act.mutate({ path: "me/report", body: { reference: ref || null } })} />}
+      {mine && <MyShare row={mine} canPay={collecting && mine.remaining > 0} onPay={() => setConfirmOwn(true)} />}
 
       <section className="card p-5">
-        <h2 className="section-title mb-3">Everyone's share</h2>
-        <ul className="space-y-3">
+        <h2 className="section-title">Your squad payment breakdown</h2>
+        <p className="mt-1 text-sm text-muted">Every share comes from the locked bill and adds up to {rupees(d.total)} exactly. Anyone can cover a friend's pending share.</p>
+        <div className="mt-4 hidden grid-cols-[minmax(0,1.6fr)_repeat(3,minmax(0,1fr))_auto] gap-3 border-b border-line pb-2 text-xs font-semibold uppercase tracking-wide text-muted md:grid">
+          <span>Member</span><span className="text-right">Amount owed</span><span className="text-right">Covered</span><span className="text-right">Outstanding</span><span className="w-32 text-right">Payment status</span>
+        </div>
+        <ul className="mt-2 space-y-3 md:mt-0 md:space-y-0 md:divide-y md:divide-line">
           {d.members.map((m) => (
-            <li key={m.userId} className={cx("rounded-2xl border border-line p-4", m.userId === me?.id && "border-brand-100 bg-brand-50/40")}>
-              <div className="flex flex-wrap items-center gap-2">
-                <Avatar name={m.name} url={m.avatarUrl} size={28} />
-                <p className="min-w-0 flex-1 font-semibold">{m.name}{m.userId === me?.id ? " (you)" : ""}</p>
-                <PayStatus status={m.status} />
-              </div>
-              <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-4">
-                <div><dt className="text-xs text-muted">Food</dt><dd>{rupees(m.items)}</dd></div>
-                <div><dt className="text-xs text-muted">Taxes & fees</dt><dd>{rupees(m.charges)}</dd></div>
-                <div><dt className="text-xs text-muted">Discount</dt><dd className="text-veg">{m.discount ? `−${rupees(m.discount)}` : "—"}</dd></div>
-                <div><dt className="text-xs text-muted">Final amount</dt><dd className="font-bold">{rupees(m.amountDue)}</dd></div>
-              </dl>
-              <ul className="mt-2 space-y-0.5 text-xs text-muted">{m.lines.map((l, i) => <BillLineText key={i} l={l} />)}</ul>
-              {m.amountPaid > 0 && m.status !== "paid" && m.status !== "organizer" && <p className="mt-2 text-xs text-muted">Paid {rupees(m.amountPaid)} · {rupees(m.balance)} to go</p>}
-              {m.refundDue > 0 && <p className="mt-2 text-xs font-semibold text-veg">{d.organizer.name} owes {rupees(m.refundDue)} back</p>}
-              {m.transactions.length > 0 && (
-                <ul className="mt-2 space-y-0.5 text-[11px] text-muted">
-                  {m.transactions.slice(0, 3).map((t) => (
-                    <li key={t.id}>{rupees(t.amount)} · {TXN_LABEL[t.status]}{t.reference ? ` · “${t.reference}”` : ""} · {dateTime(t.resolvedAt || t.createdAt)}</li>
-                  ))}
-                </ul>
-              )}
-              {d.isOrganizer && collecting && m.status !== "organizer" && m.status !== "paid" && (
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {m.status === "initiated" ? (
-                    <>
-                      <button className="btn-primary btn-sm" disabled={act.isPending} onClick={() => act.mutate({ path: `${m.userId}/verify`, body: { received: true } })}>Received {rupees(m.balance)}</button>
-                      <button className="btn-outline btn-sm" disabled={act.isPending} onClick={() => act.mutate({ path: `${m.userId}/verify`, body: { received: false } })}>Not received</button>
-                    </>
-                  ) : (
-                    <button className="btn-outline btn-sm" disabled={act.isPending} onClick={() => act.mutate({ path: `${m.userId}/verify`, body: { received: true } })}>Mark {rupees(m.balance)} received</button>
-                  )}
-                </div>
-              )}
-            </li>
+            <MemberRow key={m.userId} m={m} me={me?.id} canCover={collecting && m.userId !== me?.id && m.remaining > 0} onCover={() => setPayFor(m)} />
           ))}
         </ul>
-        <p className="mt-3 text-xs text-muted">Shared items appear once in the order and each participant pays only their share. Manual payments are recorded by members and verified by the organizer; CamPal doesn't move money.</p>
       </section>
+
+      {d.bill && <FullBill snap={d.bill} />}
+
+      <Notice tone="demo">
+        Payments here are <b>demo confirmations</b>. CamPal records who paid and for whom; no money is transferred through the application and nothing is charged.
+      </Notice>
+
+      {mine && (
+        <ConfirmDialog open={confirmOwn} title="Confirm your payment" confirmLabel="Confirm payment" busy={ack.isPending}
+          onClose={() => setConfirmOwn(false)} onConfirm={() => ack.mutate([{ user_id: mine.userId, amount: mine.remaining }])}>
+          <p className="font-display text-lg font-bold text-ink">Have you paid your share of {rupees(mine.remaining)}?</p>
+          <p className="text-muted">Confirming this will mark your contribution as paid in CamPal. This is a demo confirmation; no money will be transferred through the application.</p>
+        </ConfirmDialog>
+      )}
+      {payFor && (
+        <PayForDialog key={payFor.userId} target={payFor} myOutstanding={myOutstanding} myId={me?.id ?? 0} busy={ack.isPending}
+          onClose={() => setPayFor(null)} onConfirm={(covers) => ack.mutate(covers)} />
+      )}
     </div>
   );
 }
 
-const TXN_LABEL = { initiated: "reported, awaiting verification", verified: "verified by organizer", rejected: "not received", expired: "expired" } as const;
-
-function MyShare({ row, organizer, refValue, setRef, busy, onReport }: { row: ContributionRow; organizer: string; refValue: string; setRef: (v: string) => void; busy: boolean; onReport: () => void }) {
+function PaymentsHeader({ swiggy }: { swiggy: boolean }) {
   return (
-    <section className="card space-y-3 border-brand-100 p-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="section-title">Your share: {rupees(row.amountDue)}</h2>
-        <PayStatus status={row.status} />
+    <div className="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <h1 className="font-display text-2xl font-bold text-ink">Squad payments</h1>
+        <p className="text-sm text-muted">Track everyone's contributions and get your squad ready to order.</p>
       </div>
-      <p className="text-sm text-muted">Food {rupees(row.items)} · taxes & fees {rupees(row.charges)}{row.discount ? ` · discount −${rupees(row.discount)}` : ""}</p>
-      {["pending", "failed", "expired"].includes(row.status) && row.balance > 0 && (
+      {swiggy && <PoweredBySwiggy />}
+    </div>
+  );
+}
+
+function ShareBreakdown({ row }: { row: ContributionRow }) {
+  return (
+    <dl className="grid gap-1.5 text-sm">
+      {row.lines.filter((l) => !l.shared).map((l, i) => <Line key={`o${i}`} k={l.name} v={rupees(l.amount_paise)} />)}
+      <div className="flex justify-between border-t border-line pt-1.5"><dt className="text-muted">Your items</dt><dd className="font-medium">{rupees(row.ownItems)}</dd></div>
+      {row.sharedItems > 0 && (
         <>
-          {row.status === "failed" && <Notice tone="warn">{organizer} didn't receive your last payment. Check it, then report it again.</Notice>}
-          {row.status === "expired" && <Notice tone="warn">Your earlier report is no longer valid (the bill changed or it wasn't verified in time). Please report your payment again.</Notice>}
-          {row.amountPaid > 0 && <p className="text-sm">You've paid {rupees(row.amountPaid)}. The bill changed, so {rupees(row.balance)} more is due.</p>}
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <input className="input" maxLength={120} placeholder="UPI reference or note (optional)" value={refValue} onChange={(e) => setRef(e.target.value)} />
-            <button className="btn-primary shrink-0" disabled={busy} onClick={onReport}>{busy && <Spinner className="h-4 w-4 text-white" />} I've paid {rupees(row.balance)} to {organizer}</button>
-          </div>
+          <Line k="Share of shared items" v={rupees(row.sharedItems)} />
+          <ul className="-mt-0.5 space-y-0.5 pl-3 text-xs text-muted">{row.lines.filter((l) => l.shared).map((l, i) => <BillLineText key={`s${i}`} l={l} />)}</ul>
         </>
       )}
-      {row.status === "initiated" && <p className="flex items-center gap-2 text-sm text-amber-700"><Clock className="h-4 w-4" /> Waiting for {organizer} to confirm they received it.</p>}
-      {row.status === "paid" && <p className="cp-pop flex items-center gap-2 text-sm font-semibold text-veg"><CheckCircle2 className="h-4 w-4" /> You're all set. Thanks!</p>}
+      <Line k="Taxes & fees (proportionate)" v={rupees(row.charges)} />
+      {row.discount > 0 && <Line k="Discount" v={`−${rupees(row.discount)}`} />}
+      <div className="flex justify-between border-t border-line pt-1.5 font-bold text-ink"><dt>Final amount</dt><dd>{rupees(row.amountDue)}</dd></div>
+    </dl>
+  );
+}
+
+function CoveredBy({ row, me }: { row: ContributionRow; me?: number }) {
+  if (!row.coveredBy.length) return null;
+  return (
+    <ul className="space-y-0.5 text-xs text-muted">
+      {row.coveredBy.map((c) => (
+        <li key={c.transactionId}>
+          {c.kind === "on_behalf" ? <>Covered by <b className="text-ink">{c.payerId === me ? "you" : c.payerName}</b></> : <>Paid by {row.userId === me ? "you" : row.name}</>}
+          {" "}· {rupees(c.amount)} · {c.method} · {dateTime(c.at)}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function MyShare({ row, canPay, onPay }: { row: ContributionRow; canPay: boolean; onPay: () => void }) {
+  const helped = row.coveredBy.some((c) => c.kind === "on_behalf");
+  return (
+    <section className="card overflow-hidden border-brand/30">
+      <div className="space-y-2 bg-brand-50 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="font-display text-2xl font-bold text-ink">Your share is <span className="text-brand">{rupees(row.amountDue)}</span></p>
+          <PayStatus status={row.status} />
+        </div>
+        <p className="text-sm text-muted">This is your contribution towards the squad order. Confirm your payment once you have paid.</p>
+        {row.status === "partial" && <p className="text-sm font-medium text-ink">{rupees(row.covered)} is covered{helped ? " (with help from friends)" : ""}. {rupees(row.remaining)} is still pending.</p>}
+        {settled(row.status) && (
+          <p className="cp-pop flex items-center gap-2 text-sm font-semibold text-veg">
+            <CheckCircle2 className="h-4 w-4" /> {row.status === "on_behalf" ? "Your share is fully covered, partly or fully by friends." : "You're all set. Thanks!"}
+          </p>
+        )}
+        {canPay && (
+          <button className="btn-primary mt-1 w-full sm:w-auto" onClick={onPay}>
+            <Wallet className="h-4 w-4" /> I've paid my share{row.covered > 0 ? ` · ${rupees(row.remaining)}` : ""}
+          </button>
+        )}
+      </div>
+      <details className="group p-5">
+        <summary className="cursor-pointer text-sm font-semibold text-ink marker:text-muted">How your share is calculated</summary>
+        <div className="mt-3"><ShareBreakdown row={row} /></div>
+        {row.coveredBy.length > 0 && <div className="mt-3"><CoveredBy row={row} me={row.userId} /></div>}
+      </details>
+    </section>
+  );
+}
+
+function MemberRow({ m, me, canCover, onCover }: { m: ContributionRow; me?: number; canCover: boolean; onCover: () => void }) {
+  const [open, setOpen] = useState(false);
+  const first = m.name.split(" ")[0];
+  return (
+    <li className={cx("rounded-2xl border border-line p-4 md:rounded-none md:border-0 md:px-0 md:py-3", m.userId === me && "bg-brand-50/50 md:-mx-2 md:px-2")}>
+      <div className="grid grid-cols-2 items-center gap-x-3 gap-y-2 md:grid-cols-[minmax(0,1.6fr)_repeat(3,minmax(0,1fr))_auto]">
+        <div className="col-span-2 flex min-w-0 items-center gap-2.5 md:col-span-1">
+          <Avatar name={m.name} url={m.avatarUrl} size={36} />
+          <div className="min-w-0">
+            <p className="truncate font-semibold text-ink">{m.name}{m.userId === me ? " (you)" : ""}</p>
+            {m.isOrganizer && <p className="text-xs text-muted">Organizer</p>}
+          </div>
+          <span className="ml-auto md:hidden"><PayStatus status={m.status} /></span>
+        </div>
+        <Amount label="Amount owed" v={rupees(m.amountDue)} strong />
+        <Amount label="Covered" v={rupees(m.covered)} tone={m.covered ? "text-veg" : ""} />
+        <Amount label="Outstanding" v={rupees(m.remaining)} tone={m.remaining ? "text-brand" : ""} />
+        <span className="hidden w-32 justify-end md:flex"><PayStatus status={m.status} /></span>
+      </div>
+      <div className="mt-2 space-y-2 md:pl-[46px]">
+        <CoveredBy row={m} me={me} />
+        <div className="flex flex-wrap items-center gap-2">
+          {canCover && <button className="btn-outline btn-sm" onClick={onCover}>Pay for {first}</button>}
+          <button className="btn-ghost btn-sm" aria-expanded={open} onClick={() => setOpen((v) => !v)}>{open ? "Hide breakdown" : "View breakdown"}</button>
+        </div>
+        {open && <div className="rounded-xl bg-slate-50 p-3"><ShareBreakdown row={m} /></div>}
+      </div>
+    </li>
+  );
+}
+
+function Amount({ label, v, tone = "", strong }: { label: string; v: string; tone?: string; strong?: boolean }) {
+  return (
+    <div className="md:text-right">
+      <p className="text-[11px] uppercase tracking-wide text-muted md:hidden">{label}</p>
+      <p className={cx(strong ? "font-bold text-ink" : "font-medium", tone)}>{v}</p>
+    </div>
+  );
+}
+
+function toPaise(v: string): number | null {
+  if (!/^\d+(\.\d{1,2})?$/.test(v.trim())) return null;
+  return Math.round(parseFloat(v) * 100);
+}
+
+function PayForDialog({ target, myOutstanding, myId, busy, onClose, onConfirm }: {
+  target: ContributionRow; myOutstanding: number; myId: number; busy: boolean; onClose: () => void; onConfirm: (c: Cover[]) => void;
+}) {
+  const first = target.name.split(" ")[0];
+  const [amount, setAmount] = useState(String(target.remaining / 100));
+  const [withOwn, setWithOwn] = useState(myOutstanding > 0);
+  const theirs = toPaise(amount);
+  const valid = theirs != null && theirs > 0 && theirs <= target.remaining;
+  const own = withOwn ? myOutstanding : 0;
+  const covers: Cover[] = [...(own ? [{ user_id: myId, amount: own }] : []), ...(valid ? [{ user_id: target.userId, amount: theirs! }] : [])];
+  const full = valid && theirs === target.remaining;
+  return (
+    <Modal open onClose={onClose} title={`Paying on behalf of ${target.name}`}>
+      <div className="space-y-4 text-sm">
+        <dl className="space-y-2 rounded-xl bg-brand-50 p-4">
+          {myOutstanding > 0 && (
+            <div className="flex items-center justify-between gap-2">
+              <dt><label className="flex items-center gap-2"><input type="checkbox" className="accent-[#fc5200]" checked={withOwn} onChange={(e) => setWithOwn(e.target.checked)} /> Your own share</label></dt>
+              <dd className={cx("font-medium", !withOwn && "text-muted line-through")}>{rupees(myOutstanding)}</dd>
+            </div>
+          )}
+          <div className="flex items-center justify-between gap-2">
+            <dt>{first}'s share{target.covered > 0 ? " (still pending)" : ""}</dt>
+            <dd className="font-medium">{rupees(target.remaining)}</dd>
+          </div>
+          <div className="flex justify-between border-t border-brand/20 pt-2 font-display text-base font-bold text-ink">
+            <dt>Total contribution</dt><dd>{rupees(own + (valid ? theirs! : 0))}</dd>
+          </div>
+        </dl>
+        <Field label={`Amount you're covering for ${first} (₹)`} error={!valid ? `Enter an amount between ₹0.01 and ${rupees(target.remaining)}` : undefined}
+          hint={full ? `This covers ${first}'s share in full.` : valid ? `${first} will still have ${rupees(target.remaining - theirs!)} pending. Partial cover never marks a share as paid.` : undefined}>
+          <input className="input" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} aria-label={`Amount for ${first}`} />
+        </Field>
+        <p className="text-muted">
+          {own ? <>You are confirming that you have covered both your own share and {first}'s share.</> : <>You are confirming that you have covered {valid ? rupees(theirs!) : "this amount"} of {first}'s share.</>}{" "}
+          This is a demo payment acknowledgement; no actual money will be transferred through CamPal.
+        </p>
+      </div>
+      <div className="mt-5 flex justify-end gap-2">
+        <button className="btn-outline" onClick={onClose} disabled={busy}>Cancel</button>
+        <button className="btn-primary" disabled={busy || !valid} onClick={() => onConfirm(covers)}>{busy && <Spinner className="h-4 w-4 text-white" />} Confirm payment</button>
+      </div>
+    </Modal>
+  );
+}
+
+function FullBill({ snap }: { snap: BillSnapshot }) {
+  const ch = snap.charges;
+  return (
+    <section className="card p-5">
+      <h2 className="section-title">Full bill</h2>
+      <p className="mt-1 text-xs text-muted">From the locked cart{snap.kind === "actual" ? ", priced by Swiggy" : ""}. It can't change while payments are being collected.</p>
+      <ul className="mt-3 divide-y divide-line text-sm">
+        {snap.lines.map((l) => (
+          <li key={l.key} className="flex items-baseline justify-between gap-3 py-2">
+            <span className="min-w-0">{l.name}{l.shared && <span className="badge ml-2 bg-brand-50 text-brand-dark">Shared · {l.split_method}</span>}</span>
+            <span className="font-medium">{rupees(l.amount_paise)}</span>
+          </li>
+        ))}
+      </ul>
+      <dl className="mt-2 grid gap-1.5 rounded-xl bg-slate-50 p-4 text-sm">
+        <Line k="Food subtotal" v={rupees(snap.itemTotal)} />
+        <Line k="Delivery" v={rupees(ch.delivery, { free: true })} />
+        {ch.platformFee > 0 && <Line k="Platform fee" v={rupees(ch.platformFee)} />}
+        <Line k="Taxes" v={rupees(ch.tax)} />
+        {ch.packaging > 0 && <Line k="Packaging" v={rupees(ch.packaging)} />}
+        {ch.other > 0 && <Line k="Other charges" v={rupees(ch.other)} />}
+        {snap.discount > 0 && <Line k="Discounts" v={`−${rupees(snap.discount)}`} />}
+        <div className="mt-1 flex justify-between border-t border-line pt-2 font-display text-base font-bold text-ink"><span>Final total</span><span>{rupees(snap.total)}</span></div>
+      </dl>
     </section>
   );
 }

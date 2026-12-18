@@ -17,7 +17,7 @@ Target: about 10,000 registered students on a balanced budget. The existing app 
 | Indexes | Missing on notification and activity time-ordering, membership by user, order watcher, contributions and transactions by user | Sequential scans as tables grow |
 | Queries | `Campus.pickup_locations` and `order_windows` were loaded eagerly. Every user and squad row joins its campus, so each squad page ran 10 extra queries (found by the load test, see §4). | Connection pool exhausted at about 500 concurrent users |
 | Ops | No health or readiness, text logs, no request ids, no Sentry or OTel, no Docker, no CI/CD | Blind in production; no safe deploys |
-| Payments | Manual, organizer-verified; no audit trail of state changes | Disputes can't be traced |
+| Payments | Manual, organizer-verified (now: member demo acknowledgements); no audit trail of state changes | Disputes can't be traced |
 
 ## 2. Implementation checklist
 
@@ -137,12 +137,12 @@ Targets: read p95 < 500 ms, write p95 < 800 ms.
 
 **Result after the fixes.**
 - **Sentry:** the error event arrives, tagged with environment and release; the password is redacted.
-- **OTel:** spans arrive, both HTTP server spans for `/api/health` and SQL spans. Metrics arrive, including the business counter `campal.payments.verified`.
+- **OTel:** spans arrive, both HTTP server spans for `/api/health` and SQL spans. Metrics arrive, including the business counter `campal.payments.verified` (now `campal.payments.acknowledged`).
 - **Not verified:** export from the frontend (browser) Sentry SDK. It is loaded only when `VITE_SENTRY_DSN` is set.
 
 ## 6. Known limitations
 
-- **Contribution payments are manual** (organizer-verified). No payment gateway is integrated (DEPLOYMENT §7).
+- **Contribution payments are demo acknowledgements** recorded by members (for themselves or on behalf of others). No payment gateway is integrated (DEPLOYMENT §7).
 - **Not verified on real infrastructure:**
   - production deploy, Cloudflare, Supabase pooler behaviour and managed Redis;
   - the deploy workflow;

@@ -195,26 +195,54 @@ def squad_history(squad_id: int, user: User = Depends(get_current_user), db: Ses
     return {"group": {"id": squad.group_id, "name": squad.group.name if squad.group else squad.name}, "orders": out}
 
 
-def _group_for_organizer(db: Session, group_id: int, user: User) -> tuple[SquadGroup, list[Squad]]:
+def _group_for_member(db: Session, group_id: int, user: User) -> tuple[SquadGroup, list[Squad]]:
+    """Any member of the squad (an active member of any of its orders) may
+    leave, archive, restore or initiate deletion. Organizer-only actions
+    (locking, deadlines, placing the order) are unaffected."""
     group = db.get(SquadGroup, group_id)
     if group is None or group.deleted_at is not None:
         raise HTTPException(404, "Squad not found")
-    if group.organizer_id != user.id:
-        raise HTTPException(403, "Only the squad's organizer can manage it")
-    return group, list(db.scalars(select(Squad).where(Squad.group_id == group.id).order_by(Squad.id)))
+    orders = list(db.scalars(select(Squad).where(Squad.group_id == group.id).order_by(Squad.id)))
+    if not any(svc.active_member(o, user.id) for o in orders):
+        raise HTTPException(403, "Only members of this squad can manage it")
+    return group, orders
+
+
+def _group_members(orders: list[Squad]) -> list[User]:
+    seen: dict[int, User] = {}
+    for o in orders:
+        for m in svc.active_members(o):
+            seen.setdefault(m.user_id, m.user)
+    return list(seen.values())
 
 
 def _publish_group(orders: list[Squad]) -> None:
     for o in orders:
-        publish_squad(o.id, "squad")
+        publish_squad(o.id, "squad", "payments", "activity")
+
+
+def _active_order_problem(db: Session, orders: list[Squad]) -> str | None:
+    if any(o.status == "ordering" for o in orders):
+        return "An order is being placed for this squad right now. Try again once it's done."
+    if any(svc._unfinished_real_order(db, o) for o in orders):
+        return "This squad has a Swiggy order that is still being processed or delivered. You can do this once it's delivered."
+    return None
 
 
 @router.post("/squad-groups/{group_id}/archive")
 def archive_group(group_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    group, orders = _group_for_organizer(db, group_id, user)
+    group, orders = _group_for_member(db, group_id, user)
+    problem = _active_order_problem(db, orders)
+    if problem:
+        raise HTTPException(409, problem)
     if any(o.status in IN_PROGRESS for o in orders):
         raise HTTPException(409, "This squad has an order in progress. Finish or cancel it before archiving.")
     group.archived_at = utcnow()
+    latest = orders[-1]
+    log_activity(db, latest, user, "squad_archived", f"{user.name} moved the squad to Past")
+    notify(db, _group_members(orders), "squad_archived", f"{user.name} archived {group.name}",
+           "It's in Past squads now, with every order and receipt. Any member can restore it.",
+           link=f"/squads/{latest.id}", squad_id=latest.id, exclude_user_id=user.id)
     db.commit()
     _publish_group(orders)
     return {"ok": True}
@@ -222,42 +250,66 @@ def archive_group(group_id: int, user: User = Depends(get_current_user), db: Ses
 
 @router.post("/squad-groups/{group_id}/restore")
 def restore_group(group_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    group, orders = _group_for_organizer(db, group_id, user)
+    group, orders = _group_for_member(db, group_id, user)
     group.archived_at = None
+    log_activity(db, orders[-1], user, "squad_restored", f"{user.name} restored the squad")
     db.commit()
     _publish_group(orders)
     return {"ok": True}
 
 
 def delete_problem(db: Session, orders: list[Squad]) -> str | None:
-    """Deleting is only safe when nothing needs to be kept for history or accounting."""
-    ids = [o.id for o in orders]
-    if any(o.status != "cancelled" for o in orders):
-        return "This squad has an active or completed order. Archive it instead to keep its history."
-    if ids and db.scalar(select(Order.id).where(Order.squad_id.in_(ids)).limit(1)):
-        return "This squad placed an order, so its records must be kept. Archive it instead."
-    from app.models import PaymentTransaction
+    """Deletion is soft (records are kept), but it must not disrupt an order
+    that is being placed or delivered."""
+    return _active_order_problem(db, orders)
 
-    if ids and db.scalar(select(PaymentTransaction.id).where(PaymentTransaction.squad_id.in_(ids),
-                                                             PaymentTransaction.status == "verified").limit(1)):
-        return "This squad has payment records that must be kept. Archive it instead."
-    return None
+
+def _delete_warnings(db: Session, orders: list[Squad]) -> list[str]:
+    out: list[str] = []
+    for o in orders:
+        if o.status == "locked":
+            s = pay.summary(db, o, pay.collection_bill(db, o))
+            if s["open"] and s["covered"] > 0:
+                out.append(f"{pay._rs(s['covered'])} of payment confirmations on the current order will be voided "
+                           f"({s['paidCount']} of {s['memberCount']} members have paid).")
+            elif s["open"]:
+                out.append(f"The current order's payments are pending ({pay._rs(s['remaining'])} not yet covered); they will be cancelled.")
+        if o.status in ("open", "locked"):
+            out.append("The current squad order will be cancelled for every member.")
+    if any(o.status in ("ordered", "completed") for o in orders):
+        out.append("Past orders, bills and payment records are kept and stay in everyone's Orders history.")
+    return out
 
 
 @router.get("/squad-groups/{group_id}/delete-check")
 def delete_check(group_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    _, orders = _group_for_organizer(db, group_id, user)
+    group, orders = _group_for_member(db, group_id, user)
     problem = delete_problem(db, orders)
-    return {"canDelete": problem is None, "reason": problem}
+    return {"canDelete": problem is None, "reason": problem, "name": group.name,
+            "warnings": _delete_warnings(db, orders), "memberCount": len(_group_members(orders))}
 
 
 @router.delete("/squad-groups/{group_id}")
-def delete_group(group_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    group, orders = _group_for_organizer(db, group_id, user)
+def delete_group(group_id: int, confirm_name: str = Query("", max_length=200), user: User = Depends(get_current_user),
+                 db: Session = Depends(get_db)):
+    """Soft delete, initiated by any member. Needs the squad's name typed back
+    as a second confirmation; nothing financial is erased."""
+    group, orders = _group_for_member(db, group_id, user)
     problem = delete_problem(db, orders)
     if problem:
         raise HTTPException(409, problem)
-    group.deleted_at = utcnow()  # hidden everywhere; rows kept so nothing dangles
+    if " ".join(confirm_name.split()).casefold() != " ".join(group.name.split()).casefold():
+        raise HTTPException(428, f'Type the squad name "{group.name}" to confirm deleting it for everyone')
+    members = _group_members(orders)
+    for o in orders:
+        if o.status in ("open", "locked"):
+            svc.cancel_squad(db, o, user, f"{user.name} deleted the squad.")
+            log_activity(db, o, user, "squad_cancelled", f"{user.name} deleted the squad, so this order was cancelled")
+    log_activity(db, orders[-1], user, "squad_deleted", f"{user.name} deleted the squad")
+    group.deleted_at = utcnow()  # hidden everywhere; rows kept so nothing dangles and history survives
+    notify(db, members, "squad_deleted", f"{user.name} deleted {group.name}",
+           "The squad was removed for every member. Past orders stay in your Orders history.",
+           link="/orders", exclude_user_id=user.id)
     db.commit()
     _publish_group(orders)
     return {"ok": True}
@@ -321,12 +373,12 @@ def cancel_squad(squad_id: int, user: User = Depends(get_current_user), db: Sess
     squad, _ = svc.require_organizer(db, squad_id, user)
     if squad.status not in ("open", "locked"):
         raise HTTPException(409, "An order has already been placed for this squad")
-    squad.status = "cancelled"
+    svc.cancel_squad(db, squad, user, f"{user.name} cancelled the squad.")
     log_activity(db, squad, user, "squad_cancelled", f"{user.name} cancelled the squad")
     notify(db, [m.user for m in svc.active_members(squad)], "squad_cancelled", f"{squad.name} was cancelled",
            squad_id=squad.id, exclude_user_id=user.id)
     db.commit()
-    publish_squad(squad.id, "squad", "activity")
+    publish_squad(squad.id, "squad", "activity", "payments")
     return {"ok": True}
 
 
@@ -412,11 +464,21 @@ def join_by_code(code: str, user: User = Depends(get_current_user), db: Session 
 # ----------------------------------------------------------------- members
 
 
-@router.post("/squads/{squad_id}/leave")
-def leave(squad_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+@router.get("/squads/{squad_id}/leave-check")
+def leave_check(squad_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     squad, m = svc.require_member(db, squad_id, user)
-    svc.leave_squad(db, squad, m, user)
-    return {"ok": True}
+    return svc.leave_consequences(db, squad, m)
+
+
+class LeaveIn(BaseModel):
+    confirm: bool = False
+
+
+@router.post("/squads/{squad_id}/leave")
+def leave(squad_id: int, body: LeaveIn | None = None, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    squad, m = svc.require_member(db, squad_id, user)
+    info = svc.leave_squad(db, squad, m, user, confirmed=bool(body and body.confirm))
+    return {"ok": True, "newOrganizer": info["newOrganizer"], "cancelled": info["cancelsSquad"]}
 
 
 @router.delete("/squads/{squad_id}/members/{user_id}")
@@ -906,26 +968,23 @@ def payments(squad_id: int, user: User = Depends(get_current_user), db: Session 
     return pay.detail(db, squad, user.id)
 
 
-class ReportPaymentIn(BaseModel):
-    reference: str | None = Field(default=None, max_length=120)
+class CoverIn(BaseModel):
+    user_id: int
+    amount: int = Field(gt=0, description="Amount in paise")
 
 
-@router.post("/squads/{squad_id}/payments/me/report")
-def report_payment(squad_id: int, body: ReportPaymentIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+class AcknowledgeIn(BaseModel):
+    bill_id: int
+    covers: list[CoverIn] = Field(min_length=1, max_length=50)
+
+
+@router.post("/squads/{squad_id}/payments/acknowledge")
+def acknowledge_payment(squad_id: int, body: AcknowledgeIn, user: User = Depends(get_current_user),
+                        db: Session = Depends(get_db)):
+    """Demo payment acknowledgement by any member, for their own share and/or
+    other members' shares. No money moves through CamPal."""
     squad, _ = svc.require_member(db, squad_id, user)
-    pay.report_payment(db, squad, user, body.reference)
-    return pay.detail(db, squad, user.id)
-
-
-class VerifyPaymentIn(BaseModel):
-    received: bool
-
-
-@router.post("/squads/{squad_id}/payments/{user_id}/verify")
-def verify_payment(squad_id: int, user_id: int, body: VerifyPaymentIn, user: User = Depends(get_current_user),
-                   db: Session = Depends(get_db)):
-    squad, _ = svc.require_organizer(db, squad_id, user)
-    pay.verify_payment(db, squad, user, user_id, body.received)
+    pay.acknowledge(db, squad, user, body.bill_id, [(c.user_id, c.amount) for c in body.covers])
     return pay.detail(db, squad, user.id)
 
 

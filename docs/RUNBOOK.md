@@ -103,7 +103,14 @@ select created_at, action, from_status, to_status, amount_paise, actor_id, membe
 from payment_audit_events where squad_id = :squad order by id;
 ```
 
-CamPal moves no money. Contributions are paid outside CamPal and confirmed by the organizer, so disputes are settled between organizer and member using this trail.
+Each acknowledgement is also a `payment_transactions` row: `payer_id` (who paid), `user_id` (whose share it covered), `kind`, `bill_id`, and `status` (`confirmed` or `voided`):
+
+```sql
+select created_at, payer_id, user_id, kind, amount_paise, status, reference
+from payment_transactions where squad_id = :squad order by id;
+```
+
+CamPal moves no money. Acknowledgements are self-reported demo confirmations, so disputes are settled between members using this trail.
 
 ## Deploys and rollback
 

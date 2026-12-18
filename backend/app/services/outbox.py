@@ -12,7 +12,9 @@ from app.models import OutboxEvent, PaymentAuditEvent
 
 # Event types (keep in sync with the handlers in app/jobs/outbox.py)
 SQUAD_LOCKED = "squad.locked"
-PAYMENT_VERIFIED = "payment.verified"
+PAYMENT_VERIFIED = "payment.verified"  # older organizer-verified payments
+PAYMENT_ACKNOWLEDGED = "payment.acknowledged"  # demo acknowledgement (own share or on behalf)
+PAYMENTS_RESET = "payments.reset"  # bill changed or cart unlocked: confirmations voided
 CONTRIBUTIONS_CLEARED = "contributions.cleared"
 ORDER_CONFIRMED = "order.confirmed"
 ORDER_STATUS_CHANGED = "order.status_changed"

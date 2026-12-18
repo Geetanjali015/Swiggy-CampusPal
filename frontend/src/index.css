@@ -78,16 +78,18 @@ body { @apply bg-[#f7f7f8] text-ink antialiased; }
 .cp-squad [data-tone="info"] { border-color: #ffe0cc; background: #fff7f0; color: #282c3f; }
 .cp-squad [data-tone="info"] > svg { color: var(--color-cp-orange); }
 
-/* Motion. Entry animations play once, when the element mounts. */
+/* Motion. Entry animations play once, when the element mounts. Fill mode is
+   "backwards" (not "both") so a finished animation leaves no transform behind:
+   a lingering transform would trap position:fixed dialogs inside the element. */
 @keyframes cp-enter { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
 @keyframes cp-fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes cp-pop { from { opacity: 0; transform: scale(0.85); } to { opacity: 1; transform: none; } }
 @keyframes cp-bump { 0% { transform: scale(1); } 40% { transform: scale(1.06); color: var(--color-cp-orange); } 100% { transform: scale(1); } }
 @keyframes cp-glow { 0% { box-shadow: 0 0 0 0 rgba(15, 138, 101, 0.35); } 100% { box-shadow: 0 0 0 12px rgba(15, 138, 101, 0); } }
 @keyframes cp-pulse-dot { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
-.cp-enter { animation: cp-enter 650ms cubic-bezier(0.22, 1, 0.36, 1) both; }
-.cp-fade { animation: cp-fade 320ms cubic-bezier(0.22, 1, 0.36, 1) both; }
-.cp-pop { animation: cp-pop 420ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.cp-enter { animation: cp-enter 650ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+.cp-fade { animation: cp-fade 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+.cp-pop { animation: cp-pop 420ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
 .cp-bump { display: inline-block; animation: cp-bump 450ms ease-out; }
 .cp-glow { animation: cp-glow 1.2s ease-out 2; }
 .cp-live-dot { animation: cp-pulse-dot 1.8s ease-in-out infinite; }
@@ -98,6 +100,6 @@ body { @apply bg-[#f7f7f8] text-ink antialiased; }
 @keyframes cp-highlight { from { background-color: #fff0e8; } to { background-color: transparent; } }
 .cp-enter.cp-highlight { animation: cp-enter 650ms cubic-bezier(0.22, 1, 0.36, 1) both, cp-highlight 2.6s ease-out 0.4s both; }
 @media (prefers-reduced-motion: reduce) { .cp-enter.cp-highlight { animation: none !important; } }
-.cp-squad .cp-empty-icon { animation: cp-pop 480ms cubic-bezier(0.22, 1, 0.36, 1) both; }
-.cp-squad .cp-avatar { animation: cp-pop 380ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.cp-squad .cp-empty-icon { animation: cp-pop 480ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+.cp-squad .cp-avatar { animation: cp-pop 380ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
 @media (prefers-reduced-motion: reduce) { .cp-squad :is(.cp-empty-icon, .cp-avatar) { animation: none; } }

@@ -77,10 +77,10 @@ class Settlement(Base):
 
 
 class MemberContribution(Base):
-    """What one member must pay the organizer for one squad order BEFORE the
-    organizer places the Swiggy order. CamPal has no payment gateway, so a
-    payment is recorded manually by the member and only counts once the
-    organizer verifies receiving it (see ``PaymentTransaction``)."""
+    """One member's allocated share of the approved (locked) bill, which must be
+    fully covered BEFORE the organizer places the order. CamPal has no payment
+    gateway: members cover shares with demo payment acknowledgements
+    (``PaymentTransaction``), their own or another member's."""
 
     __tablename__ = "member_contributions"
     __table_args__ = (UniqueConstraint("squad_id", "user_id", name="uq_contribution_member"),)
@@ -90,8 +90,9 @@ class MemberContribution(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     bill_id: Mapped[int | None] = mapped_column(ForeignKey("bill_snapshots.id", ondelete="SET NULL"))
     amount_due_paise: Mapped[int] = mapped_column(Integer, default=0)
-    amount_paid_paise: Mapped[int] = mapped_column(Integer, default=0)  # verified payments only
-    # organizer | pending | initiated | paid | failed | expired
+    # Sum of the active acknowledgements covering this share (never more than the amount due).
+    amount_paid_paise: Mapped[int] = mapped_column(Integer, default=0)
+    # pending | partial | paid | on_behalf  (older rows may hold organizer/initiated/failed/expired)
     status: Mapped[str] = mapped_column(String(12), default="pending")
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
@@ -99,21 +100,33 @@ class MemberContribution(Base):
 
 
 class PaymentTransaction(Base):
-    """One payment attempt for a contribution. ``method`` is ``manual`` (UPI or
-    cash sent directly to the organizer, outside CamPal); it becomes
-    ``verified`` only when the organizer confirms receiving it."""
+    """One payment record against a contribution, kept for the audit trail.
+
+    Current rows are demo acknowledgements (``method = demo_ack``): ``payer_id``
+    is the member who confirmed covering the amount, ``user_id`` is the member
+    whose share it covers (the beneficiary), ``kind`` says whether it was the
+    member's own share or paid on behalf of someone else. A demo acknowledgement
+    is a member's statement, not proof that money moved.
+
+    Older rows (``method = manual``) were reported by the member and verified
+    by the organizer."""
 
     __tablename__ = "payment_transactions"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     contribution_id: Mapped[int] = mapped_column(ForeignKey("member_contributions.id", ondelete="CASCADE"), index=True)
     squad_id: Mapped[int] = mapped_column(ForeignKey("squads.id", ondelete="CASCADE"), index=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)  # beneficiary
+    payer_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    kind: Mapped[str | None] = mapped_column(String(10))  # self | on_behalf
+    bill_id: Mapped[int | None] = mapped_column(ForeignKey("bill_snapshots.id", ondelete="SET NULL"))
     amount_paise: Mapped[int] = mapped_column(Integer)
-    method: Mapped[str] = mapped_column(String(12), default="manual")
-    reference: Mapped[str | None] = mapped_column(String(120))  # e.g. the member's UPI reference
-    # initiated | verified | rejected | expired
+    method: Mapped[str] = mapped_column(String(12), default="manual")  # demo_ack | manual (older rows)
+    reference: Mapped[str | None] = mapped_column(String(120))
+    # confirmed | voided  (older rows: initiated | verified | rejected | expired)
     status: Mapped[str] = mapped_column(String(12), default="initiated")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime)
     resolved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+    payer = relationship("User", foreign_keys=[payer_id], lazy="joined")

@@ -34,6 +34,9 @@ from app.services.allocation import (
     split_by_weights,
 )
 from app.services import outbox, payments
+
+# Order statuses after which nothing is being placed or delivered any more.
+ORDER_DONE = ("delivered", "cancelled", "failed", "payment_failed")
 from app.services.events import log_activity, notify, publish_squad
 
 
@@ -176,17 +179,112 @@ def join_squad(db: Session, squad: Squad, inv: Invitation, user: User) -> SquadM
     return member
 
 
-def leave_squad(db: Session, squad: Squad, member: SquadMember, user: User) -> None:
+def _unfinished_real_order(db: Session, squad: Squad) -> bool:
+    """A real Swiggy order for this squad that is still being placed or delivered."""
+    return db.scalar(select(Order.id).where(Order.squad_id == squad.id, Order.is_simulated.is_(False),
+                                            Order.status.not_in(ORDER_DONE)).limit(1)) is not None
+
+
+def leave_consequences(db: Session, squad: Squad, member: SquadMember) -> dict:
+    """What leaving would do, so the member is warned before confirming (and the
+    backend can insist on that confirmation)."""
+    others = [m for m in active_members(squad) if m.user_id != member.user_id]
+    st = squad.status
+    out: dict = {"canLeave": True, "reason": None, "warnings": [], "newOrganizer": None,
+                 "cancelsSquad": False, "unlocksCart": False, "outstanding": 0}
+    if st == "ordering":
+        out.update(canLeave=False, reason="The order is being placed right now. Try again in a minute.")
+        return out
+    if member.role == "organizer" and _unfinished_real_order(db, squad):
+        out.update(canLeave=False, reason="You placed this order on your Swiggy account. You can leave once it's delivered.")
+        return out
+    if st in ("open", "locked"):
+        mine = sum(1 for it in cart_items(db, squad) if it.user_id == member.user_id)
+        if mine:
+            out["warnings"].append(f"Your {mine} item{'s' if mine != 1 else ''} will be removed from the squad cart.")
+    if st == "locked":
+        owed, helpers = payments.outstanding(db, squad, member.user_id)
+        out["outstanding"] = owed
+        if owed > 0:
+            out["warnings"].append(f"You haven't covered your share yet: {payments._rs(owed)} is still outstanding. "
+                                   "Leaving removes it from the bill.")
+        if helpers:
+            out["warnings"].append(f"{', '.join(helpers)} covered part of your share; that confirmation will be voided.")
+        out["unlocksCart"] = bool(others)
+        if others:
+            out["warnings"].append("The cart will be unlocked and the bill recalculated without you, so everyone's "
+                                   "payment confirmations are reset.")
     if member.role == "organizer":
-        raise HTTPException(409, "The organizer cannot leave. Cancel the squad instead.")
-    if squad.status != "open":
-        raise HTTPException(409, "You cannot leave after the cart is locked")
-    _remove_member_items(db, squad, user.id)
+        if others:
+            new = sorted(others, key=lambda m: (m.joined_at, m.id))[0]
+            out["newOrganizer"] = new.user.name
+            out["warnings"].append(f"{new.user.name} becomes the organizer.")
+        elif st in ("open", "locked"):
+            out["cancelsSquad"] = True
+            out["warnings"].append("You're the last member, so this squad order will be cancelled.")
+    if st in ("ordered", "completed", "cancelled"):
+        out["warnings"].append("Your past order and payment records are kept.")
+    return out
+
+
+def withdraw_bill(db: Session, squad: Squad, actor: User | None, why: str) -> None:
+    """The locked cart is no longer the bill (unlocked, cancelled, deleted, or a
+    member left): supersede the snapshots and void payment confirmations."""
+    for b in db.scalars(select(BillSnapshot).where(BillSnapshot.squad_id == squad.id, BillSnapshot.kind != "final")):
+        b.superseded = True
+    payments.suspend_collection(db, squad, actor, why)
+
+
+def _transfer_organizer(db: Session, squad: Squad, leaving: SquadMember, new: SquadMember) -> None:
+    leaving.role, new.role = "member", "organizer"
+    squad.organizer_id = new.user_id
+    # The delivery address belonged to the old organizer's Swiggy account.
+    squad.swiggy_address_id = None
+    squad.swiggy_address_label = None
+    if squad.group is not None and squad.group.organizer_id == leaving.user_id:
+        squad.group.organizer_id = new.user_id
+
+
+def leave_squad(db: Session, squad: Squad, member: SquadMember, user: User, *, confirmed: bool) -> dict:
+    info = leave_consequences(db, squad, member)
+    if not info["canLeave"]:
+        raise HTTPException(409, info["reason"])
+    if info["warnings"] and not confirmed:
+        raise HTTPException(428, "Please review what leaving does and confirm: " + " ".join(info["warnings"]))
+    others = [m for m in active_members(squad) if m.user_id != user.id]
+    if squad.status == "locked":
+        squad.status, squad.locked_at, squad.cart_snapshot = "open", None, None
+        withdraw_bill(db, squad, user, f"{user.name} left the squad.")
+    if squad.status == "open":
+        _remove_member_items(db, squad, user.id)
     member.status = "left"
     log_activity(db, squad, user, "member_left", f"{user.name} left the squad")
-    notify(db, [squad.organizer], "member_left", f"{user.name} left {squad.name}", link=f"/squads/{squad.id}", squad_id=squad.id)
+    if member.role == "organizer":
+        if others:
+            new = sorted(others, key=lambda m: (m.joined_at, m.id))[0]
+            _transfer_organizer(db, squad, member, new)
+            log_activity(db, squad, None, "organizer_changed", f"{new.user.name} is now the organizer")
+            notify(db, [new.user], "member_left", f"You're now the organizer of {squad.name}",
+                   f"{user.name} left the squad. You can now lock the cart and place the order.",
+                   link=f"/squads/{squad.id}", squad_id=squad.id)
+        elif squad.status == "open":
+            squad.status = "cancelled"
+            log_activity(db, squad, None, "squad_cancelled", "The squad was cancelled because every member left")
+    if info["unlocksCart"]:
+        log_activity(db, squad, None, "cart_unlocked", f"The cart was unlocked because {user.name} left")
+    notify(db, [m.user for m in others], "member_left", f"{user.name} left {squad.name}",
+           "The cart was unlocked and the bill will be recalculated." if info["unlocksCart"] else None,
+           link=f"/squads/{squad.id}", squad_id=squad.id)
     db.commit()
-    publish_squad(squad.id, "members", "cart", "activity", "shared")
+    publish_squad(squad.id, "squad", "members", "cart", "activity", "shared", "bill", "payments")
+    return info
+
+
+def cancel_squad(db: Session, squad: Squad, actor: User | None, why: str) -> None:
+    """Cancel an open or locked squad order, voiding any payment confirmations."""
+    if squad.status == "locked":
+        withdraw_bill(db, squad, actor, why)
+    squad.status = "cancelled"
 
 
 def remove_member(db: Session, squad: Squad, organizer: User, user_id: int) -> None:
@@ -254,10 +352,10 @@ def lock_cart(db: Session, squad: Squad, user: User) -> None:
     for r in open_rooms:  # unfinished shared rooms cannot change the locked cart
         r.status = "cancelled"
     log_activity(db, squad, user, "cart_locked", f"{user.name} locked the cart ({len(items)} items)")
-    notify(db, [m.user for m in active_members(squad)], "cart_locked", f"{squad.name}: cart locked",
-           "Your share is final. Pay the organizer so the order can be placed." if squad.restaurant_source == "demo"
-           else "The organizer is fetching Swiggy's final bill. You'll be asked to pay your share next.",
-           link=f"/squads/{squad.id}/payments", squad_id=squad.id, exclude_user_id=user.id)
+    if squad.restaurant_source != "demo":  # demo: the split is ready now, members get their share instead
+        notify(db, [m.user for m in active_members(squad)], "cart_locked", f"{squad.name}: cart locked",
+               "The organizer is fetching Swiggy's final bill. You'll see your exact share before you pay.",
+               link=f"/squads/{squad.id}/payments", squad_id=squad.id, exclude_user_id=user.id)
     db.flush()
     if squad.restaurant_source == "demo":
         # The estimate is the bill for sample restaurants: approve it and open payments.
@@ -265,7 +363,7 @@ def lock_cart(db: Session, squad: Squad, user: User) -> None:
     outbox.emit(db, outbox.SQUAD_LOCKED, "squad", squad.id, {"lockedAt": squad.cart_snapshot["lockedAt"]},
                 dedupe_key=f"squad.locked:{squad.id}:{squad.cart_snapshot['lockedAt']}")
     db.commit()
-    publish_squad(squad.id, "squad", "cart", "activity", "shared", "bill")
+    publish_squad(squad.id, "squad", "cart", "activity", "shared", "bill", "payments")
 
 
 def unlock_cart(db: Session, squad: Squad, user: User) -> None:
@@ -276,12 +374,10 @@ def unlock_cart(db: Session, squad: Squad, user: User) -> None:
     squad.status = "open"
     squad.locked_at = None
     squad.cart_snapshot = None
-    for b in db.scalars(select(BillSnapshot).where(BillSnapshot.squad_id == squad.id, BillSnapshot.kind != "final")):
-        b.superseded = True
-    payments.suspend_collection(db, squad)
+    withdraw_bill(db, squad, user, f"{user.name} unlocked the cart.")
     log_activity(db, squad, user, "cart_unlocked", f"{user.name} unlocked the cart")
     db.commit()
-    publish_squad(squad.id, "squad", "cart", "activity", "bill")
+    publish_squad(squad.id, "squad", "cart", "activity", "bill", "payments")
 
 
 def _item_snapshot(i: SquadCartItem) -> dict:

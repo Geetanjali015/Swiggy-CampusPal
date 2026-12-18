@@ -145,6 +145,16 @@ async def _on_payment_verified(ctx, ev) -> None:
     publish_squad(ev["aggregateId"], "payments", "squad")
 
 
+async def _on_payment_acknowledged(ctx, ev) -> None:
+    count("payments.acknowledged", kind=ev["payload"].get("kind"))
+    publish_squad(ev["aggregateId"], "payments", "squad")
+
+
+async def _on_payments_reset(ctx, ev) -> None:
+    count("payments.reset")
+    publish_squad(ev["aggregateId"], "payments", "squad")
+
+
 async def _on_contributions_cleared(ctx, ev) -> None:
     count("payments.collection_complete")
     publish_squad(ev["aggregateId"], "payments", "squad")
@@ -174,6 +184,8 @@ async def _on_order_event(ctx, ev) -> None:
 HANDLERS = {
     ob.SQUAD_LOCKED: _on_squad_locked,
     ob.PAYMENT_VERIFIED: _on_payment_verified,
+    ob.PAYMENT_ACKNOWLEDGED: _on_payment_acknowledged,
+    ob.PAYMENTS_RESET: _on_payments_reset,
     ob.CONTRIBUTIONS_CLEARED: _on_contributions_cleared,
     ob.ORDER_CONFIRMED: _on_order_event,
     ob.ORDER_STATUS_CHANGED: _on_order_event,

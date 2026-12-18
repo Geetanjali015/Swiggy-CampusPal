@@ -17,11 +17,10 @@ from app.models import (
     OAuthState,
     OutboxEvent,
     PasswordResetToken,
-    PaymentTransaction,
     Squad,
     SquadMember,
 )
-from app.services import order_watch, payments
+from app.services import order_watch
 from app.services.events import notify, publish_squad
 from app.services.ops import WORKER_HEARTBEAT_TTL, heartbeat_key
 
@@ -29,7 +28,6 @@ log = logging.getLogger("campal.jobs")
 
 DEADLINE_WARNING = timedelta(minutes=30)
 OUTBOX_RETENTION = timedelta(days=14)
-UNPAID = ("pending", "failed", "expired")
 
 
 async def heartbeat(ctx) -> None:
@@ -63,9 +61,11 @@ async def refresh_order_tracking(ctx, order_id: int) -> bool:
 
 
 def _pending_members(db, squad: Squad) -> list:
+    # Outstanding = not fully covered yet (by the member or by someone on their behalf).
     rows = db.scalars(select(MemberContribution).where(
-        MemberContribution.squad_id == squad.id, MemberContribution.status.in_(UNPAID),
-        MemberContribution.amount_due_paise > 0, MemberContribution.bill_id.is_not(None)))
+        MemberContribution.squad_id == squad.id, MemberContribution.bill_id.is_not(None),
+        MemberContribution.amount_due_paise > 0,
+        MemberContribution.amount_paid_paise < MemberContribution.amount_due_paise))
     return [c.user for c in rows]
 
 
@@ -75,7 +75,7 @@ def _payment_reminder(squad_id: int, locked_at: str | None) -> int:
         if squad is None or squad.status != "locked" or (squad.cart_snapshot or {}).get("lockedAt") != locked_at:
             return 0  # paid, unlocked, ordered or relocked since: nothing to remind about
         n = notify(db, _pending_members(db, squad), "payment_pending", f"{squad.name}: reminder to pay your share",
-                   "The organizer can place the order once everyone has paid.",
+                   "The order can only be placed once every share is covered. Confirm once you've paid, or ask a friend to cover it.",
                    link=f"/squads/{squad.id}/payments", squad_id=squad.id, dedupe_key=f"payreminder:{squad.id}:{locked_at}")
         db.commit()
         return n
@@ -107,7 +107,7 @@ def _deadline_reminders() -> int:
             else:
                 sent += notify(db, _pending_members(db, s), "payment_pending",
                                f"{s.name}: pay your share, ordering closes in {mins} min",
-                               "The order can't be placed until everyone has paid.",
+                               "The order can't be placed until every share is covered.",
                                link=f"/squads/{s.id}/payments", squad_id=s.id, dedupe_key=key)
         db.commit()
     return sent
@@ -129,15 +129,6 @@ def _cleanup() -> dict:
                                            OutboxEvent.processed_at < now - OUTBOX_RETENTION).limit(5000)
         out["outbox_done"] = db.execute(delete(OutboxEvent).where(OutboxEvent.id.in_(old))).rowcount
         db.commit()
-        # Reported-but-unverified payments older than the claim window expire (audited).
-        stale = db.scalars(select(PaymentTransaction.squad_id).where(
-            PaymentTransaction.status == "initiated",
-            PaymentTransaction.created_at < now - payments.CLAIM_TTL).distinct()).all()
-        for sid in stale:
-            squad = db.get(Squad, sid)
-            if squad is not None and squad.status == "locked":
-                payments.summary(db, squad, payments.collection_bill(db, squad))  # runs _expire_stale + commit
-        out["stale_payment_squads"] = len(stale)
     return out
 
 

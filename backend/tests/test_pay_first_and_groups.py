@@ -2,9 +2,9 @@
 
 * a shared dish is counted ONCE and split exactly among its participants
 * Shared Item Room confirmation counts use every active participant
-* members pay before the organizer can place the order (backend-enforced)
+* every share is covered before the organizer can place the order (backend-enforced)
 * an existing squad can start a new, fully separate order
-* archive / restore / safe delete, with permissions
+* any member can archive / restore a finished squad
 * order-status notifications are sent once per status
 * SRM IST is the only campus offered and accepted
 """
@@ -203,67 +203,32 @@ def test_two_participants_one_confirmed_is_one_of_two(client, users):
 
 
 # ------------------------------------------------- pay before ordering
+# (the full payment-split, on-behalf and gate scenarios are in test_squad_payments.py)
 
 
 def _place(client, sid, h):
     return client.post(f"/api/squads/{sid}/checkout/demo/place", headers=h, json={"choice_key": "demo_upi", "confirm": True})
 
 
-def test_checkout_blocked_until_every_member_has_paid(client, users):
-    sq, hs, ids, plain = _squad_with(client, users, 4)
-    sid = sq["id"]
-    for h, it in zip(hs, plain * 4):
-        _add(client, sid, h, it)
-    assert client.post(f"/api/squads/{sid}/payments/me/report", headers=hs[1], json={}).status_code == 409  # not locked yet
-    assert client.post(f"/api/squads/{sid}/lock", headers=hs[0]).status_code == 200
-    pay = client.get(f"/api/squads/{sid}/payments", headers=hs[1]).json()
-    assert pay["summary"]["paidCount"] == 1 and pay["summary"]["memberCount"] == 4   # organizer pays the restaurant
-    assert sum(m["amountDue"] for m in pay["members"]) == pay["total"]
-    assert _place(client, sid, hs[0]).status_code == 409                               # three unpaid
-
-    assert client.post(f"/api/squads/{sid}/payments/me/report", headers=hs[1], json={"reference": "UPI 1"}).status_code == 200
-    assert client.post(f"/api/squads/{sid}/payments/me/report", headers=hs[1], json={}).status_code == 409  # duplicate report
-    assert client.get(f"/api/squads/{sid}/payments", headers=hs[0]).json()["summary"]["paidCount"] == 1  # reported ≠ paid
-    client.post(f"/api/squads/{sid}/payments/{ids[1]}/verify", headers=hs[0], json={"received": True})
-    assert client.post(f"/api/squads/{sid}/payments/{ids[1]}/verify", headers=hs[0], json={"received": True}).status_code == 409
-    client.post(f"/api/squads/{sid}/payments/{ids[2]}/verify", headers=hs[0], json={"received": True})
-    r = _place(client, sid, hs[0])
-    assert r.status_code == 409 and "3 / 4" in r.json()["detail"]                       # one still pending
-
-    client.post(f"/api/squads/{sid}/payments/me/report", headers=hs[3], json={})
-    client.post(f"/api/squads/{sid}/payments/{ids[3]}/verify", headers=hs[0], json={"received": False})  # not received
-    st = next(m for m in client.get(f"/api/squads/{sid}/payments", headers=hs[3]).json()["members"] if m["userId"] == ids[3])
-    assert st["status"] == "failed"
-    assert _place(client, sid, hs[0]).status_code == 409
-    client.post(f"/api/squads/{sid}/payments/me/report", headers=hs[3], json={"reference": "retry"})
-    client.post(f"/api/squads/{sid}/payments/{ids[3]}/verify", headers=hs[0], json={"received": True})
-    assert client.get(f"/api/squads/{sid}/payments", headers=hs[0]).json()["summary"]["ready"] is True
-
-    assert _place(client, sid, hs[0]).status_code == 200
-    assert _place(client, sid, hs[0]).status_code == 409                               # duplicate checkout click
-    assert client.post(f"/api/squads/{sid}/payments/me/report", headers=hs[1], json={}).status_code == 409
+def _payments(client, sid, h):
+    return client.get(f"/api/squads/{sid}/payments", headers=h).json()
 
 
-def test_changed_bill_needs_top_up_and_expires_unverified_reports(client, users):
-    sq, hs, ids, plain = _squad_with(client, users, 3)
-    sid = sq["id"]
-    for h in hs:
-        _add(client, sid, h, plain[0])
-    client.post(f"/api/squads/{sid}/lock", headers=hs[0])
-    client.post(f"/api/squads/{sid}/payments/me/report", headers=hs[1], json={})
-    client.post(f"/api/squads/{sid}/payments/{ids[1]}/verify", headers=hs[0], json={"received": True})
-    client.post(f"/api/squads/{sid}/payments/me/report", headers=hs[2], json={})       # reported, not verified
-    before = {m["userId"]: m for m in client.get(f"/api/squads/{sid}/payments", headers=hs[0]).json()["members"]}
+def _row(d, uid):
+    return next(m for m in d["members"] if m["userId"] == uid)
 
-    client.post(f"/api/squads/{sid}/unlock", headers=hs[0])
-    _add(client, sid, hs[1], plain[1])                                                 # member 1's share grows
-    client.post(f"/api/squads/{sid}/lock", headers=hs[0])
-    after = {m["userId"]: m for m in client.get(f"/api/squads/{sid}/payments", headers=hs[0]).json()["members"]}
-    assert after[ids[1]]["amountPaid"] == before[ids[1]]["amountDue"]                  # verified money is kept
-    assert after[ids[1]]["status"] == "pending" and after[ids[1]]["balance"] == after[ids[1]]["amountDue"] - after[ids[1]]["amountPaid"] > 0
-    assert after[ids[2]]["status"] == "expired"                                        # report for the old amount
-    assert any(t["status"] == "expired" for t in after[ids[2]]["transactions"])
-    assert _place(client, sid, hs[0]).status_code == 409
+
+def _ack(client, sid, h, covers, bill_id=None):
+    """Demo payment acknowledgement: covers = [(member user id, amount in paise)]."""
+    if bill_id is None:
+        bill_id = _payments(client, sid, h)["billId"]
+    return client.post(f"/api/squads/{sid}/payments/acknowledge", headers=h,
+                       json={"bill_id": bill_id, "covers": [{"user_id": u, "amount": a} for u, a in covers]})
+
+
+def _pay_own(client, sid, h, uid):
+    d = _payments(client, sid, h)
+    return _ack(client, sid, h, [(uid, _row(d, uid)["remaining"])], d["billId"])
 
 
 def test_payment_detail_requires_membership(client, users):
@@ -277,8 +242,8 @@ def test_payment_detail_requires_membership(client, users):
 
 def _complete_order(client, sid, hs, ids):
     client.post(f"/api/squads/{sid}/lock", headers=hs[0])
-    for uid in ids[1:]:
-        client.post(f"/api/squads/{sid}/payments/{uid}/verify", headers=hs[0], json={"received": True})
+    for h, uid in zip(hs, ids):
+        assert _pay_own(client, sid, h, uid).status_code == 200
     assert _place(client, sid, hs[0]).status_code == 200
 
 
@@ -313,38 +278,20 @@ def test_existing_squad_starts_a_separate_new_order(client, users):
     assert [s["id"] for s in listed] == [new["id"]]                                          # one card per squad
 
 
-# ------------------------------------------------- archive / delete
+# ------------------------------------------------- archive / delete (any member; see test_squad_payments.py)
 
 
-def test_archive_restore_and_safe_delete(client, users):
+def test_archive_needs_finished_order_and_any_member_can_restore(client, users):
     sq, hs, ids, plain = _squad_with(client, users, 2)
     sid = sq["id"]
     gid = client.get(f"/api/squads/{sid}", headers=hs[0]).json()["group"]["id"]
-    assert client.post(f"/api/squad-groups/{gid}/archive", headers=hs[0]).status_code == 409     # order in progress
-    assert client.delete(f"/api/squad-groups/{gid}", headers=hs[0]).status_code == 409          # active order
-    assert client.delete(f"/api/squad-groups/{gid}", headers=hs[1]).status_code == 403          # not the organizer
+    assert client.post(f"/api/squad-groups/{gid}/archive", headers=hs[1]).status_code == 409   # order in progress
     client.post(f"/api/squads/{sid}/cancel", headers=hs[0])
-    assert client.post(f"/api/squad-groups/{gid}/archive", headers=hs[1]).status_code == 403
-    assert client.post(f"/api/squad-groups/{gid}/archive", headers=hs[0]).status_code == 200
-    assert client.get(f"/api/squads/{sid}", headers=hs[1]).json()["group"]["archived"] is True
-    assert client.post(f"/api/squad-groups/{gid}/restore", headers=hs[0]).status_code == 200
-    assert client.get(f"/api/squad-groups/{gid}/delete-check", headers=hs[0]).json()["canDelete"] is True
-    assert client.delete(f"/api/squad-groups/{gid}", headers=hs[0]).status_code == 200
-    assert client.get(f"/api/squads/{sid}", headers=hs[0]).status_code == 404
-    assert all(s["id"] != sid for s in client.get("/api/squads", headers=hs[1]).json())
-
-
-def test_squad_with_placed_order_cannot_be_deleted(client, users):
-    sq, hs, ids, plain = _squad_with(client, users, 2)
-    sid = sq["id"]
-    for h in hs:
-        _add(client, sid, h, plain[0])
-    _complete_order(client, sid, hs, ids)
-    gid = client.get(f"/api/squads/{sid}", headers=hs[0]).json()["group"]["id"]
-    check = client.get(f"/api/squad-groups/{gid}/delete-check", headers=hs[0]).json()
-    assert check["canDelete"] is False and "Archive" in check["reason"]
-    assert client.delete(f"/api/squad-groups/{gid}", headers=hs[0]).status_code == 409
-    assert client.post(f"/api/squad-groups/{gid}/archive", headers=hs[0]).status_code == 200
+    assert client.post(f"/api/squad-groups/{gid}/archive", headers=users["h"][3]).status_code == 403  # not a member
+    assert client.post(f"/api/squad-groups/{gid}/archive", headers=hs[1]).status_code == 200    # regular member
+    assert client.get(f"/api/squads/{sid}", headers=hs[0]).json()["group"]["archived"] is True
+    assert client.post(f"/api/squad-groups/{gid}/restore", headers=hs[1]).status_code == 200
+    assert client.get(f"/api/squads/{sid}", headers=hs[0]).json()["group"]["archived"] is False
 
 
 # ------------------------------------------------- notifications
@@ -381,8 +328,8 @@ def test_order_status_notifications_are_sent_once(client, users, db):
     notify_tracking_update(db, order, squad.name)
     db.commit()
     assert count() == base + 3 * 4
-    paid = db.query(Notification).filter_by(squad_id=sid, type="payment_completed").count()
-    assert paid >= 2                                                                  # members told their payment was received
+    settled = db.query(Notification).filter_by(squad_id=sid, type="payment_completed").count()
+    assert settled >= 3                                                               # everyone told the squad is settled
 
 
 # ------------------------------------------------- campus

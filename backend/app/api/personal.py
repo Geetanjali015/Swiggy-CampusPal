@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, union
 from sqlalchemy.orm import Session
 
 from app.api.common import DEMO_PAYMENT_OPTIONS, demo_item, price_or_422, require_demo_catalogue, resolve_item, start_order
@@ -15,7 +15,7 @@ from app.db.session import get_db
 from app.integrations.swiggy_mcp import cart_service, payment_service, tracking_service
 from app.services.events import notify_tracking_update
 from app.integrations.swiggy_mcp.exceptions import SwiggyError
-from app.models import Order, PersonalCart, PersonalCartItem, Squad, SquadMember, User
+from app.models import MemberContribution, Order, PersonalCart, PersonalCartItem, Squad, SquadMember, User
 from app.schemas import order_dict
 from app.services import squads as squad_svc
 from app.services.allocation import estimate_demo_charges
@@ -245,18 +245,27 @@ def _visible_order(db: Session, order_id: int, user: User) -> Order:
         raise HTTPException(404, "Order not found")
     if o.user_id == user.id:
         return o
-    if o.squad_id:
-        squad = db.get(Squad, o.squad_id)
-        if squad and squad_svc.active_member(squad, user.id):
-            return o
+    if o.squad_id and db.scalar(select(Squad.id).where(Squad.id == o.squad_id,
+                                                       Squad.id.in_(_participated_squads(user.id)))):
+        return o
     raise HTTPException(404, "Order not found")
+
+
+def _participated_squads(user_id: int):
+    """Squads whose orders a user may see: current members, plus anyone who had
+    a share of the bill (so leaving a squad later keeps their order history)."""
+    return union(
+        select(SquadMember.squad_id).where(SquadMember.user_id == user_id, SquadMember.status == "active"),
+        select(MemberContribution.squad_id).where(MemberContribution.user_id == user_id,
+                                                  MemberContribution.amount_due_paise > 0),
+    )
 
 
 @router.get("/orders")
 def my_orders(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    squad_ids = select(SquadMember.squad_id).where(SquadMember.user_id == user.id, SquadMember.status == "active")
     rows = db.scalars(
-        select(Order).where(or_(Order.user_id == user.id, Order.squad_id.in_(squad_ids))).order_by(Order.id.desc()).limit(50)
+        select(Order).where(or_(Order.user_id == user.id, Order.squad_id.in_(_participated_squads(user.id))))
+        .order_by(Order.id.desc()).limit(50)
     )
     return [order_dict(o) for o in rows]
 
