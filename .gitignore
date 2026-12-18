@@ -1,0 +1,30 @@
+# Secrets and local config
+.env
+.env.*
+!.env.example
+*.local
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Local databases and logs
+*.db
+*.sqlite
+*.sqlite3
+*.log
+
+# Node / frontend build output
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Editor and tool folders
+.vscode/
+.idea/
+.claude/
+.DS_Store
+Thumbs.db

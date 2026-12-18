@@ -1,0 +1,34 @@
+@import "tailwindcss";
+
+@theme {
+  --color-brand: #fc8019;
+  --color-brand-dark: #e46d0c;
+  --color-brand-50: #fff4eb;
+  --color-brand-100: #ffe4cc;
+  --color-ink: #282c3f;
+  --color-muted: #686b78;
+  --color-line: #e9e9eb;
+  --color-veg: #0f8a65;
+  --color-nonveg: #e43b4f;
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+html { -webkit-tap-highlight-color: transparent; }
+body { @apply bg-[#f7f7f8] text-ink antialiased; }
+
+@layer components {
+  .card { @apply rounded-2xl bg-white border border-line shadow-[0_1px_2px_rgba(40,44,63,0.04)]; }
+  .btn, .btn-primary, .btn-dark, .btn-outline, .btn-ghost, .btn-danger { @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand; }
+  .btn-primary { @apply bg-brand text-white hover:bg-brand-dark; }
+  .btn-dark { @apply bg-ink text-white hover:bg-black; }
+  .btn-outline { @apply border border-line bg-white text-ink hover:border-brand hover:text-brand; }
+  .btn-ghost { @apply text-muted hover:bg-black/5 hover:text-ink; }
+  .btn-danger { @apply border border-red-200 bg-white text-red-600 hover:bg-red-50; }
+  .btn-sm { @apply px-3 py-1.5 text-xs rounded-lg; }
+  .input { @apply w-full rounded-xl border border-line bg-white px-3.5 py-2.5 text-sm outline-none transition placeholder:text-muted/70 focus:border-brand focus:ring-2 focus:ring-brand/15; }
+  .label { @apply mb-1.5 block text-xs font-semibold uppercase tracking-wide text-muted; }
+  .chip { @apply inline-flex items-center gap-1 rounded-full border border-line bg-white px-3 py-1.5 text-xs font-medium text-ink transition hover:border-brand; }
+  .chip-active { @apply border-brand bg-brand-50 text-brand-dark; }
+  .badge { @apply inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold; }
+  .section-title { @apply text-lg font-bold tracking-tight text-ink; }
+}

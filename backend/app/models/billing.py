@@ -1,0 +1,75 @@
+from __future__ import annotations
+
+from datetime import datetime
+
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.core.time import utcnow
+from app.db.session import Base
+
+
+class BillSnapshot(Base):
+    """An allocation of a squad bill across members. Snapshots are append-only:
+    a recalculation supersedes the previous one; a ``final`` snapshot taken at
+    checkout is never modified afterwards."""
+
+    __tablename__ = "bill_snapshots"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    squad_id: Mapped[int] = mapped_column(ForeignKey("squads.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(12))  # estimate | actual | final
+    source: Mapped[str] = mapped_column(String(10))  # demo | swiggy
+    item_total_paise: Mapped[int] = mapped_column(Integer)
+    tax_paise: Mapped[int] = mapped_column(Integer, default=0)
+    packaging_paise: Mapped[int] = mapped_column(Integer, default=0)
+    delivery_paise: Mapped[int] = mapped_column(Integer, default=0)
+    platform_fee_paise: Mapped[int] = mapped_column(Integer, default=0)
+    other_charges_paise: Mapped[int] = mapped_column(Integer, default=0)
+    discount_paise: Mapped[int] = mapped_column(Integer, default=0)
+    total_paise: Mapped[int] = mapped_column(Integer)
+    lines: Mapped[list] = mapped_column(JSON, default=list)
+    differences: Mapped[list] = mapped_column(JSON, default=list)  # vs CampusBite estimate
+    superseded: Mapped[bool] = mapped_column(Boolean, default=False)
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    allocations = relationship("MemberAllocation", cascade="all, delete-orphan", lazy="selectin")
+
+
+class MemberAllocation(Base):
+    __tablename__ = "member_allocations"
+    __table_args__ = (UniqueConstraint("bill_id", "user_id", name="uq_bill_member"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    bill_id: Mapped[int] = mapped_column(ForeignKey("bill_snapshots.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    items_paise: Mapped[int] = mapped_column(Integer)
+    charges_paise: Mapped[int] = mapped_column(Integer)
+    discount_paise: Mapped[int] = mapped_column(Integer)
+    total_paise: Mapped[int] = mapped_column(Integer)
+    lines: Mapped[list] = mapped_column(JSON, default=list)
+
+    user = relationship("User", lazy="joined")
+
+
+class Settlement(Base):
+    """Tracks a member's EXTERNAL repayment to the organizer. CampusBite never
+    moves money; these rows only record what members/organizer report."""
+
+    __tablename__ = "settlements"
+    __table_args__ = (UniqueConstraint("squad_id", "user_id", name="uq_settlement_member"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    squad_id: Mapped[int] = mapped_column(ForeignKey("squads.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    bill_id: Mapped[int] = mapped_column(ForeignKey("bill_snapshots.id", ondelete="CASCADE"))
+    amount_paise: Mapped[int] = mapped_column(Integer)
+    # organizer_self | pending | marked_paid | confirmed
+    status: Mapped[str] = mapped_column(String(14), default="pending")
+    method_note: Mapped[str | None] = mapped_column(String(120))  # e.g. "UPI to Aditi" (free text)
+    marked_at: Mapped[datetime | None] = mapped_column(DateTime)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+    user = relationship("User", lazy="joined")

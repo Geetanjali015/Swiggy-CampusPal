@@ -1,0 +1,117 @@
+import { Link } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Lock, Minus, Plus, ShoppingBag, Trash2, Users } from "lucide-react";
+import { api, del, errorMessage, patch } from "@/lib/api";
+import { rupees } from "@/lib/format";
+import type { CartItem, SquadCart } from "@/lib/types";
+import { Avatar, Empty, ErrorBox, Notice, PageLoader, VegMark } from "@/components/ui";
+import { describeSelection } from "@/components/menu";
+import { toast } from "@/store/toast";
+import { useSquad } from "./SquadLayout";
+
+export default function SquadCartPage() {
+  const { squad: s } = useSquad();
+  const qc = useQueryClient();
+  const cart = useQuery({ queryKey: ["squad", s.id, "cart"], queryFn: () => api<SquadCart>(`/api/squads/${s.id}/cart`) });
+  const refresh = () => qc.invalidateQueries({ queryKey: ["squad", s.id] });
+  const setQty = useMutation({
+    mutationFn: (v: { id: number; quantity: number }) => patch(`/api/squads/${s.id}/cart/${v.id}`, { quantity: v.quantity }),
+    onSuccess: refresh,
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  const remove = useMutation({
+    mutationFn: (id: number) => del(`/api/squads/${s.id}/cart/${id}`),
+    onSuccess: refresh,
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+
+  if (cart.isLoading) return <PageLoader />;
+  if (cart.error) return <ErrorBox error={cart.error} onRetry={() => cart.refetch()} />;
+  const c = cart.data!;
+  const byUser = new Map<number, { name: string; avatarUrl: string | null; items: CartItem[] }>();
+  for (const it of c.items) {
+    const g = byUser.get(it.user.id) || { name: it.user.name, avatarUrl: it.user.avatarUrl, items: [] };
+    g.items.push(it);
+    byUser.set(it.user.id, g);
+  }
+  const busy = setQty.isPending || remove.isPending;
+
+  return (
+    <div className="grid gap-5 lg:grid-cols-[1fr_320px]">
+      <div className="space-y-4">
+        {!c.editable && (
+          <Notice tone="info">
+            <span className="inline-flex items-center gap-1.5"><Lock className="h-4 w-4" /> The cart is {c.status === "open" ? "closed — the order deadline has passed" : c.status}. Items can't be changed.</span>
+          </Notice>
+        )}
+        {c.editable && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm text-muted">Only you can change your own items. Shared items are edited in their room.</p>
+            <Link to={`/restaurants/${s.restaurant.source}/${s.restaurant.id}?squad=${s.id}`} className="btn-primary btn-sm"><Plus className="h-4 w-4" /> Add food</Link>
+          </div>
+        )}
+        {c.items.length === 0 && (
+          <Empty icon={<ShoppingBag className="h-8 w-8" />} title="The squad cart is empty">Be the first to add something from {s.restaurant.name}.</Empty>
+        )}
+        {[...byUser.entries()].map(([uid, g]) => (
+          <section key={uid} className="card p-4">
+            <div className="mb-2 flex items-center gap-2">
+              <Avatar name={g.name} url={g.avatarUrl} size={28} />
+              <p className="font-semibold">{g.name}</p>
+              <span className="ml-auto text-sm font-semibold">{rupees(g.items.reduce((a, i) => a + i.subtotal, 0))}</span>
+            </div>
+            <ul className="divide-y divide-line">
+              {g.items.map((it) => (
+                <li key={it.id} className="flex items-start gap-3 py-3">
+                  <VegMark veg={it.isVeg} />
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium">{it.name}</p>
+                    {describeSelection(it.customizations) && <p className="text-xs text-muted">{describeSelection(it.customizations)}</p>}
+                    {it.note && !it.shared && <p className="text-xs italic text-muted">“{it.note}”</p>}
+                    {it.shared && (
+                      <Link to={`/squads/${s.id}/shared/${it.shared.roomId}`} className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-brand">
+                        <Users className="h-3.5 w-3.5" /> Shared ({it.shared.splitMethod}) with {it.shared.participants.join(", ")}
+                      </Link>
+                    )}
+                  </div>
+                  {it.isMine && c.editable && !it.shared ? (
+                    <div className="flex items-center gap-1">
+                      <div className="flex items-center rounded-lg border border-line">
+                        <button className="p-1.5" disabled={busy || it.quantity <= 1} onClick={() => setQty.mutate({ id: it.id, quantity: it.quantity - 1 })} aria-label="Decrease"><Minus className="h-3.5 w-3.5" /></button>
+                        <span className="w-6 text-center text-sm font-bold">{it.quantity}</span>
+                        <button className="p-1.5" disabled={busy || it.quantity >= 20} onClick={() => setQty.mutate({ id: it.id, quantity: it.quantity + 1 })} aria-label="Increase"><Plus className="h-3.5 w-3.5" /></button>
+                      </div>
+                      <button className="rounded-lg p-1.5 text-muted hover:bg-red-50 hover:text-red-600" disabled={busy} onClick={() => remove.mutate(it.id)} aria-label="Remove"><Trash2 className="h-4 w-4" /></button>
+                    </div>
+                  ) : (
+                    <span className="text-sm text-muted">×{it.quantity}</span>
+                  )}
+                  <span className="w-20 text-right text-sm font-semibold">{rupees(it.subtotal)}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
+      <aside className="space-y-3">
+        <section className="card p-5">
+          <h2 className="section-title mb-3">Who pays what (so far)</h2>
+          <ul className="space-y-2 text-sm">
+            {c.memberShares.map((m) => (
+              <li key={m.userId} className="flex justify-between"><span>{m.name}</span><span className="font-semibold">{rupees(m.total)}</span></li>
+            ))}
+          </ul>
+          <div className="mt-3 flex justify-between border-t border-line pt-3 font-bold">
+            <span>Items total</span><span>{rupees(c.itemTotal)}</span>
+          </div>
+          <p className="mt-2 text-xs text-muted">
+            {s.restaurant.source === "demo"
+              ? "Estimate includes sample demo taxes and fees, split in proportion to each person's items."
+              : "Estimate only. The real split is recalculated from the Swiggy cart totals before checkout."}{" "}
+            <Link to="../bill" relative="path" className="font-semibold text-brand">Full bill</Link>
+          </p>
+        </section>
+      </aside>
+    </div>
+  );
+}

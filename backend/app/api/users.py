@@ -1,0 +1,84 @@
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
+
+from app.api.deps import get_current_user
+from app.core.time import utcnow
+from app.db.session import get_db
+from app.models import Campus, Notification, User
+from app.schemas import campus_dict, notification_dict, user_dict
+
+router = APIRouter(prefix="/api", tags=["users"])
+
+
+class ProfileIn(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    phone: str | None = Field(default=None, pattern=r"^\d{10}$")
+    avatar_url: str | None = Field(default=None, max_length=500)
+    campus_id: int | None = None
+    food_preferences: list[str] | None = None
+    mute_non_essential: bool | None = None
+
+
+@router.get("/me")
+def me(user: User = Depends(get_current_user)):
+    return user_dict(user)
+
+
+@router.patch("/me")
+def update_me(body: ProfileIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    data = body.model_dump(exclude_unset=True)
+    if "campus_id" in data and data["campus_id"] is not None and db.get(Campus, data["campus_id"]) is None:
+        raise HTTPException(422, "Unknown campus")
+    if "food_preferences" in data:
+        allowed = {"veg", "non-veg", "vegan", "jain", "egg", "spicy", "no-onion-garlic", "healthy"}
+        data["food_preferences"] = [p for p in data["food_preferences"] or [] if p in allowed]
+    for k, v in data.items():
+        setattr(user, k, v)
+    db.commit()
+    db.refresh(user)
+    return user_dict(user)
+
+
+@router.get("/campuses")
+def campuses(db: Session = Depends(get_db)):
+    return [campus_dict(c) for c in db.scalars(select(Campus).order_by(Campus.name))]
+
+
+@router.get("/campuses/{campus_id}")
+def campus(campus_id: int, db: Session = Depends(get_db)):
+    c = db.get(Campus, campus_id)
+    if c is None:
+        raise HTTPException(404, "Campus not found")
+    return campus_dict(c)
+
+
+@router.get("/notifications")
+def notifications(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows = db.scalars(
+        select(Notification).where(Notification.user_id == user.id).order_by(Notification.id.desc()).limit(50)
+    )
+    items = [notification_dict(n) for n in rows]
+    return {"items": items, "unread": sum(1 for n in items if not n["read"])}
+
+
+@router.post("/notifications/read-all")
+def read_all(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    db.execute(
+        update(Notification).where(Notification.user_id == user.id, Notification.read_at.is_(None)).values(read_at=utcnow())
+    )
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/notifications/{nid}/read")
+def read_one(nid: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    n = db.get(Notification, nid)
+    if n is None or n.user_id != user.id:
+        raise HTTPException(404, "Not found")
+    n.read_at = n.read_at or utcnow()
+    db.commit()
+    return {"ok": True}
