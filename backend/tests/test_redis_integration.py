@@ -78,28 +78,34 @@ def test_rate_limit_and_lock_on_real_redis(real_redis, monkeypatch):
 
 
 def test_arq_worker_runs_outbox_job_end_to_end(real_redis, client, db):
-    """Enqueue through ARQ on real Redis and run a burst worker: the event ends up done."""
+    """Enqueue through ARQ on real Redis and run a burst worker: the event ends up done.
+
+    Only this test's event is enqueued. Dispatching every pending event would
+    also pick up earlier tests' "cart locked" events, which schedule payment
+    reminders 30 minutes ahead, and a burst worker only stops once the queue,
+    delayed jobs included, is empty."""
     from arq import create_pool
     from arq.connections import RedisSettings
     from arq.worker import Worker
 
     from app.models import OutboxEvent
+    from app.core.time import utcnow
     from app.worker import WorkerSettings
 
-    ev = OutboxEvent(event_type="payment.verified", aggregate_type="squad", aggregate_id=999999, payload={},
-                     status="pending", attempts=0)
+    ev = OutboxEvent(event_type="payment.acknowledged", aggregate_type="squad", aggregate_id=999999,
+                     payload={"kind": "self"}, status="dispatched", dispatched_at=utcnow(), attempts=0)
     db.add(ev)
     db.commit()
 
     async def run():
         pool = await create_pool(RedisSettings.from_dsn(URL))
-        from app.jobs.outbox import dispatch_outbox
-
-        await dispatch_outbox({"redis": pool})
+        await pool.enqueue_job("process_outbox_event", ev.id, _job_id=f"outbox:{ev.id}:0")
         w = Worker(functions=WorkerSettings.functions, redis_pool=pool, burst=True, poll_delay=0.1,
                    handle_signals=False)
-        await w.main()
-        await w.close()
+        try:
+            await asyncio.wait_for(w.main(), timeout=60)  # never let a stray job hang CI
+        finally:
+            await w.close()  # also closes the pool
 
     asyncio.run(run())
     db.refresh(ev)
