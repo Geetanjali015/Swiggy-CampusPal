@@ -23,13 +23,7 @@ const NAV = [
 export function Logo({ className = "" }: { className?: string }) {
   return (
     <Link to="/" className={cx("flex items-center gap-2 font-extrabold tracking-tight", className)}>
-      <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-brand text-white">
-        <svg viewBox="0 0 64 64" className="h-5 w-5" fill="currentColor" aria-hidden>
-          <path d="M14 34a18 18 0 0 0 36 0z" />
-          <circle cx="25" cy="20" r="5" />
-          <circle cx="40" cy="18" r="4" />
-        </svg>
-      </span>
+      <img src="/images/swiggylogo.png" alt="Swiggy" className="h-8 w-8 object-contain" />
       <span className="text-lg">
         Cam<span className="text-brand">Pal</span>
       </span>
@@ -37,18 +31,11 @@ export function Logo({ className = "" }: { className?: string }) {
   );
 }
 
-// App-shell logo in the homepage palette. (Logo above stays as-is: the
-// sign-in pages use it and must not change.)
+// App-shell logo in the homepage palette.
 function AppLogo() {
   return (
     <Link to="/" className="flex items-center gap-2.5 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-cp-orange" aria-label="CamPal home">
-      <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-cp-orange text-cp-white">
-        <svg viewBox="0 0 64 64" className="h-[62%] w-[62%]" fill="currentColor" aria-hidden>
-          <path d="M14 34a18 18 0 0 0 36 0z" />
-          <circle cx="25" cy="20" r="5" />
-          <circle cx="40" cy="18" r="4" />
-        </svg>
-      </span>
+      <img src="/images/swiggylogo.png" alt="Swiggy" className="h-9 w-9 object-contain" />
       <span className="font-display text-[22px] font-extrabold tracking-tight text-cp-ink">
         Cam<span className="text-cp-orange">Pal</span>
       </span>

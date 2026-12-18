@@ -43,13 +43,11 @@ function scrollToId(id: string) {
 
 function CamPalMark({ className = "h-9 w-9" }: { className?: string }) {
   return (
-    <span className={`flex shrink-0 items-center justify-center rounded-xl bg-cp-orange text-cp-white ${className}`}>
-      <svg viewBox="0 0 64 64" className="h-[62%] w-[62%]" fill="currentColor" aria-hidden>
-        <path d="M14 34a18 18 0 0 0 36 0z" />
-        <circle cx="25" cy="20" r="5" />
-        <circle cx="40" cy="18" r="4" />
-      </svg>
-    </span>
+    <img
+      src="/images/swiggylogo.png"
+      alt="Swiggy"
+      className={`shrink-0 object-contain ${className}`}
+    />
   );
 }
 

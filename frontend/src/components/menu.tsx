@@ -1,12 +1,13 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Minus, Plus, Sparkles, Star, Tag } from "lucide-react";
-import { cx, rupees } from "@/lib/format";
+import { cx, formatRating, rupees } from "@/lib/format";
 import type { MenuItem, Restaurant, Selection, VariantGroup } from "@/lib/types";
 import { Modal, Notice, SourceBadge, VegMark } from "@/components/ui";
 
 export function RestaurantCard({ r, to }: { r: Restaurant; to: string }) {
   const closed = r.availability && r.availability !== "OPEN";
+  const rating = formatRating(r.rating);
   const place = [r.area, r.distanceKm != null ? `${r.distanceKm.toFixed(1)} km` : null].filter(Boolean).join(" · ");
   return (
     <Link to={to} className="group block rounded-2xl transition duration-200 hover:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-cp-orange">
@@ -27,15 +28,15 @@ export function RestaurantCard({ r, to }: { r: Restaurant; to: string }) {
       <div className="px-1.5 pt-3">
         <p className="truncate font-display text-lg font-bold leading-snug text-cp-ink">{r.name}</p>
         <div className="mt-0.5 flex items-center gap-1.5 text-[15px] font-semibold text-cp-ink">
-          {r.rating != null && (
+          {rating && (
             <span className="inline-flex items-center gap-1">
               <span className="flex h-[18px] w-[18px] items-center justify-center rounded-full bg-veg">
                 <Star className="h-2.5 w-2.5 fill-white text-white" />
               </span>
-              {r.rating.toFixed(1)}
+              {rating}
             </span>
           )}
-          {r.rating != null && r.deliveryTimeRange && <span aria-hidden className="text-cp-muted">•</span>}
+          {rating && r.deliveryTimeRange && <span aria-hidden className="text-cp-muted">•</span>}
           {r.deliveryTimeRange && <span>{r.deliveryTimeRange}</span>}
         </div>
         <p className="mt-0.5 truncate text-[15px] text-cp-muted">{r.cuisines.join(", ")}</p>
@@ -62,6 +63,7 @@ export function ItemRow({
   note?: ReactNode;
 }) {
   const customisable = item.hasVariants || item.hasAddons;
+  const rating = formatRating(item.rating);
   // Sharing is offered only once this dish is in the user's cart.
   const canShare = !!onShare && qty > 0 && item.inStock;
   const ctrl = "relative flex h-10 w-[118px] items-center justify-center rounded-xl border border-cp-border bg-cp-white font-display text-base font-extrabold text-cp-orange shadow-[0_4px_12px_rgba(40,44,63,0.12)]";
@@ -87,9 +89,9 @@ export function ItemRow({
           )}
         </div>
         <p className="text-[15px] font-semibold text-cp-ink">{item.price != null ? rupees(item.price) : "Price on Swiggy"}</p>
-        {item.rating != null && (
+        {rating && (
           <p className="mt-1 inline-flex items-center gap-1 text-[13px] font-semibold text-veg">
-            <Star className="h-3.5 w-3.5 fill-veg" /> {item.rating.toFixed(1)}
+            <Star className="h-3.5 w-3.5 fill-veg" /> {rating}
           </p>
         )}
         {item.description && <p className="mt-2 line-clamp-2 text-[15px] leading-snug text-cp-muted">{item.description}</p>}

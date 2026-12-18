@@ -5,6 +5,13 @@ export function rupees(paise: number | null | undefined, opts: { free?: boolean 
   return "₹" + v.toLocaleString("en-IN", { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 });
 }
 
+/** Swiggy MCP can return ratings as either numbers or numeric strings. */
+export function formatRating(value: number | string | null | undefined): string | null {
+  if (value == null || value === "") return null;
+  const rating = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(rating) ? rating.toFixed(1) : null;
+}
+
 export function parseDate(s: string | null | undefined): Date | null {
   if (!s) return null;
   const d = new Date(s);

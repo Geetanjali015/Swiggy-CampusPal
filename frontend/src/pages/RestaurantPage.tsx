@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, Clock, MapPin, Search, ShoppingBag, Star, Tag, Users, X } from "lucide-react";
 import { api, ApiError, errorMessage, post } from "@/lib/api";
-import { cx } from "@/lib/format";
+import { cx, formatRating } from "@/lib/format";
 import type { MenuItem, PersonalCart, Restaurant, Selection, Source, Squad, SquadCart } from "@/lib/types";
 import { ConfirmDialog, ErrorBox, Modal, Notice, PageLoader, SourceBadge, Spinner, VegMark } from "@/components/ui";
 import { ItemCustomizer, ItemRow } from "@/components/menu";
@@ -180,6 +180,7 @@ export default function RestaurantPage() {
   if (menu.isLoading) return <PageLoader />;
   if (menu.error) return <ErrorBox error={menu.error} onRetry={() => menu.refetch()} />;
   const r = m!.restaurant;
+  const restaurantRating = formatRating(r.rating);
   const closed = !!r.availability && r.availability !== "OPEN";
   const filtering = !!term || !!diet || bestseller;
   const canEdit = !closed && !!squadOk && !!squadOpen;
@@ -236,14 +237,14 @@ export default function RestaurantPage() {
       {/* Compact information card. */}
       <div className="relative -mt-8 mx-3 rounded-3xl border border-cp-border bg-cp-white p-5 shadow-[0_12px_32px_rgba(40,44,63,0.10)] sm:mx-6">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[16px] font-bold text-cp-ink">
-          {r.rating != null && (
+          {restaurantRating && (
             <span className="inline-flex items-center gap-1.5">
               <span className="flex h-5 w-5 items-center justify-center rounded-full bg-veg"><Star className="h-3 w-3 fill-white text-white" /></span>
-              {r.rating.toFixed(1)}
+              {restaurantRating}
               {r.ratingCount && <span className="font-semibold">({r.ratingCount} ratings)</span>}
             </span>
           )}
-          {r.rating != null && r.costForTwo && <span aria-hidden className="text-cp-muted">•</span>}
+          {restaurantRating && r.costForTwo && <span aria-hidden className="text-cp-muted">•</span>}
           {r.costForTwo && <span>{r.costForTwo}</span>}
         </div>
         {r.cuisines.length > 0 && <p className="mt-1 text-[15px] font-semibold text-cp-orange">{r.cuisines.join(", ")}</p>}
