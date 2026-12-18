@@ -1,4 +1,4 @@
-# CampusBite
+# CampusPal
 
 Group food ordering for college campuses, built for **Swiggy Food for Thought 2.0**.
 
