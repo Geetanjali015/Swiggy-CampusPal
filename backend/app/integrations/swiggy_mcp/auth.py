@@ -191,7 +191,23 @@ async def get_access_token(db: Session, user_id: int, *, force_refresh: bool = F
     if conn.status == "needs_reauth":
         raise SwiggyAuthError("Swiggy session expired. Please reconnect Swiggy.")
     if force_refresh or conn.expires_at - utcnow() <= REFRESH_MARGIN:
-        conn = await refresh_connection(db, conn)
+        # Swiggy rotates refresh tokens: if two API instances (or the worker)
+        # refreshed at once, the loser would send a spent token and force the
+        # user to reconnect. One refresher at a time; the others re-read the
+        # row and use the token it saved.
+        seen = conn.access_token_enc
+        from app.core.locks import distributed_lock
+
+        async with distributed_lock(f"swiggy-refresh:{user_id}", ttl_seconds=30, wait_seconds=25):
+            db.expire(conn)
+            conn = get_connection(db, user_id)
+            if conn is None:
+                raise SwiggyNotConnected("Swiggy is not connected for this account.")
+            if conn.status == "needs_reauth":
+                raise SwiggyAuthError("Swiggy session expired. Please reconnect Swiggy.")
+            already_rotated = conn.access_token_enc != seen and conn.expires_at - utcnow() > REFRESH_MARGIN
+            if not already_rotated:
+                conn = await refresh_connection(db, conn)
     return decrypt_secret(conn.access_token_enc)
 
 

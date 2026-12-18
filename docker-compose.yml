@@ -1,0 +1,110 @@
+# Local full stack: Redis + API + ARQ worker + Vite dev server (+ optional Postgres).
+#
+#   docker compose --profile localdb up --build     # with a local PostgreSQL
+#   docker compose up --build                        # with COMPOSE_DATABASE_URL (e.g. a Supabase dev project)
+#
+# Production does NOT use this file: the API and worker images are deployed to
+# managed container hosting, PostgreSQL is Supabase and Redis is managed
+# (docs/DEPLOYMENT.md). Secrets come from .env (never committed).
+
+x-backend: &backend
+  build: ./backend
+  image: campal-backend:local
+  env_file:
+    - path: .env
+      required: false
+  environment: &backend-env
+    ENVIRONMENT: ${ENVIRONMENT:-development}
+    DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql+psycopg://campal:campal@db:5432/campal}
+    REDIS_URL: redis://redis:6379/0
+    BACKGROUND_MODE: worker
+    LOG_FORMAT: ${LOG_FORMAT:-text}
+  depends_on:
+    redis:
+      condition: service_healthy
+
+services:
+  redis:
+    image: redis:7-alpine
+    # noeviction: the ARQ queue must never be evicted; cache keys all carry TTLs.
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    volumes: [redis-data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  db:
+    profiles: [localdb]
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: campal
+      POSTGRES_PASSWORD: campal
+      POSTGRES_DB: campal
+    ports: ["5432:5432"]
+    volumes: [pg-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U campal -d campal"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    <<: *backend
+    command: ["sh", "-c", "python -m app.cli wait-db 90 && python -m app.cli check-migrations && alembic upgrade head"]
+    restart: "no"
+
+  api:
+    <<: *backend
+    environment:
+      <<: *backend-env
+      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
+    ports: ["8000:8000"]
+    depends_on:
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    stop_grace_period: 35s
+
+  worker:
+    <<: *backend
+    command: ["arq", "app.worker.WorkerSettings"]
+    depends_on:
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "arq", "--check", "app.worker.WorkerSettings"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    stop_grace_period: 35s
+
+  frontend:
+    image: node:22-alpine
+    working_dir: /app
+    command: ["sh", "-c", "npm ci && npm run dev -- --host 0.0.0.0"]
+    environment:
+      DEV_PROXY_TARGET: http://api:8000
+    ports: ["5173:5173"]
+    volumes:
+      - ./frontend:/app
+      - frontend-node-modules:/app/node_modules
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  redis-data:
+  pg-data:
+  frontend-node-modules:

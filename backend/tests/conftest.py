@@ -9,8 +9,10 @@ import tempfile
 from pathlib import Path
 
 _tmp = Path(tempfile.mkdtemp(prefix="campusbite-test-"))
+# CI also runs the suite against PostgreSQL: TEST_DATABASE_URL points at an empty database.
 os.environ.update({
-    "DATABASE_URL": f"sqlite:///{(_tmp / 'test.db').as_posix()}",
+    "DATABASE_URL": os.getenv("TEST_DATABASE_URL") or f"sqlite:///{(_tmp / 'test.db').as_posix()}",
+    "REDIS_URL": "",
     "ENVIRONMENT": "test",
     "AUTH_PROVIDER": "local",
     "SEED_DEMO_DATA": "true",

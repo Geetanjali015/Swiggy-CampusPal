@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
@@ -58,12 +58,17 @@ def campus(campus_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/notifications")
-def notifications(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    rows = db.scalars(
-        select(Notification).where(Notification.user_id == user.id).order_by(Notification.id.desc()).limit(50)
-    )
-    items = [notification_dict(n) for n in rows]
-    return {"items": items, "unread": sum(1 for n in items if not n["read"])}
+def notifications(before: int | None = Query(None, ge=1), limit: int = Query(50, ge=1, le=100),
+                  user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Newest first. Page with ``before`` = the last id you received (keyset pagination)."""
+    q = select(Notification).where(Notification.user_id == user.id)
+    if before is not None:
+        q = q.where(Notification.id < before)
+    rows = list(db.scalars(q.order_by(Notification.id.desc()).limit(limit + 1)))
+    unread = db.scalar(select(func.count(Notification.id)).where(Notification.user_id == user.id,
+                                                                 Notification.read_at.is_(None)))
+    return {"items": [notification_dict(n) for n in rows[:limit]], "unread": unread,
+            "nextBefore": rows[limit - 1].id if len(rows) > limit else None}
 
 
 @router.post("/notifications/read-all")

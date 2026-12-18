@@ -3,6 +3,7 @@
 from app.models.billing import BillSnapshot, MemberAllocation, MemberContribution, PaymentTransaction, Settlement
 from app.models.campus import Campus, OrderWindow, PickupLocation
 from app.models.catalog import MenuCategory, MenuItem, Restaurant
+from app.models.ops import OutboxEvent, PaymentAuditEvent
 from app.models.orders import Order, PersonalCart, PersonalCartItem
 from app.models.social import ActivityEvent, Notification, SquadMessage
 from app.models.squad import (
@@ -29,6 +30,8 @@ __all__ = [
     "Notification",
     "OAuthState",
     "Order",
+    "OutboxEvent",
+    "PaymentAuditEvent",
     "OrderWindow",
     "PasswordResetToken",
     "PaymentTransaction",

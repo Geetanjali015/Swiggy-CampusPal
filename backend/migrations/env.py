@@ -1,3 +1,4 @@
+import os
 from logging.config import fileConfig
 
 from alembic import context
@@ -8,7 +9,10 @@ from app.db.session import Base
 import app.models  # noqa: F401  - register all models
 
 config = context.config
-config.set_main_option("sqlalchemy.url", get_settings().database_url.replace("%", "%%"))
+# Migrations need a session-mode/direct connection (Supabase: port 5432, not the
+# 6543 transaction pooler): set MIGRATION_DATABASE_URL when they differ.
+_url = os.getenv("MIGRATION_DATABASE_URL") or get_settings().database_url
+config.set_main_option("sqlalchemy.url", _url.replace("%", "%%"))
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 

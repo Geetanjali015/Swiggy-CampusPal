@@ -1,0 +1,7 @@
+target-version = "py312"
+line-length = 130
+extend-exclude = ["migrations/versions"]
+
+[lint]
+# Real errors only (undefined names, unused imports/variables, syntax): style is not gated.
+select = ["E9", "F"]

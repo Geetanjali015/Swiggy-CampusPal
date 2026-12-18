@@ -7,7 +7,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.api.common import DEMO_PAYMENT_OPTIONS, price_or_422, resolve_item, start_order, require_demo_catalogue
+from app.api.common import DEMO_PAYMENT_OPTIONS, demo_item, price_or_422, require_demo_catalogue, resolve_item, start_order
+from starlette.concurrency import run_in_threadpool
 from app.api.deps import get_current_user
 from app.api.swiggy_common import address_for, swiggy_tools
 from app.db.session import get_db
@@ -70,32 +71,39 @@ class AddIn(BaseModel):
 
 @router.post("/cart/items")
 async def add_item(body: AddIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    cart = _cart(db, user)
-    if cart.items and (cart.source != body.source or cart.restaurant_ref != body.restaurant_id) and not body.replace_cart:
-        raise HTTPException(409, f"Your cart has items from {cart.restaurant_name}. Replace them?")
-    tools, addr = None, None
-    if body.source == "demo":
-        require_demo_catalogue()
-    if body.source == "swiggy":
-        tools = swiggy_tools(db, user)
-        addr = address_for(db, user, body.address_id)
-    item = await resolve_item(db, source=body.source, restaurant_id=body.restaurant_id, item_id=body.item_id,
-                              item_name=body.item_name, tools=tools, address_id=addr)
-    unit, canonical = price_or_422(item, body.selection)
-    if cart.items and (cart.source != body.source or cart.restaurant_ref != body.restaurant_id):
-        cart.items.clear()
-    cart.source = body.source
-    cart.restaurant_ref = body.restaurant_id
-    cart.restaurant_name = item.get("restaurantName") or body.restaurant_name or cart.restaurant_name
-    cart.swiggy_address_id = addr
-    same = next((i for i in cart.items if i.item_ref == item["id"] and i.customizations == canonical), None)
-    if same:
-        same.quantity = min(20, same.quantity + body.quantity)
-    else:
-        cart.items.append(PersonalCartItem(item_ref=item["id"], name=item["name"], is_veg=item.get("isVeg"),
-                                           unit_price_paise=unit, quantity=body.quantity, customizations=canonical))
-    db.commit()
-    return _cart_dict(cart)
+    # Database work runs in the threadpool; only the Swiggy lookup awaits on the event loop.
+    def prepare():
+        cart = _cart(db, user)
+        if cart.items and (cart.source != body.source or cart.restaurant_ref != body.restaurant_id) and not body.replace_cart:
+            raise HTTPException(409, f"Your cart has items from {cart.restaurant_name}. Replace them?")
+        if body.source == "demo":
+            require_demo_catalogue()
+            return cart, None, None, demo_item(db, body.restaurant_id, body.item_id)
+        return cart, swiggy_tools(db, user), address_for(db, user, body.address_id), None
+
+    cart, tools, addr, item = await run_in_threadpool(prepare)
+    if item is None:
+        item = await resolve_item(db, source=body.source, restaurant_id=body.restaurant_id, item_id=body.item_id,
+                                  item_name=body.item_name, tools=tools, address_id=addr)
+
+    def save():
+        unit, canonical = price_or_422(item, body.selection)
+        if cart.items and (cart.source != body.source or cart.restaurant_ref != body.restaurant_id):
+            cart.items.clear()
+        cart.source = body.source
+        cart.restaurant_ref = body.restaurant_id
+        cart.restaurant_name = item.get("restaurantName") or body.restaurant_name or cart.restaurant_name
+        cart.swiggy_address_id = addr
+        same = next((i for i in cart.items if i.item_ref == item["id"] and i.customizations == canonical), None)
+        if same:
+            same.quantity = min(20, same.quantity + body.quantity)
+        else:
+            cart.items.append(PersonalCartItem(item_ref=item["id"], name=item["name"], is_veg=item.get("isVeg"),
+                                               unit_price_paise=unit, quantity=body.quantity, customizations=canonical))
+        db.commit()
+        return _cart_dict(cart)
+
+    return await run_in_threadpool(save)
 
 
 class QtyIn(BaseModel):

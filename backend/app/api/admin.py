@@ -13,6 +13,7 @@ from app.api.deps import require_admin
 from app.db.session import get_db
 from app.models import Campus, MenuItem, Order, OrderWindow, PickupLocation, Restaurant, Squad, SquadMember, User
 from app.schemas import campus_dict, iso, user_dict
+from app.services.cache import invalidate
 from app.services.catalog import restaurant_dict
 
 router = APIRouter(prefix="/api/admin", tags=["admin"], dependencies=[Depends(require_admin)])
@@ -136,6 +137,7 @@ def update_restaurant(rid: int, body: RestaurantPatch, db: Session = Depends(get
     for k, v in body.model_dump(exclude_unset=True).items():
         setattr(r, k, v or None if k == "offer_text" else v)
     db.commit()
+    invalidate("catalog")
     return restaurant_dict(r)
 
 
@@ -150,6 +152,7 @@ def update_item(iid: int, body: ItemPatch, db: Session = Depends(get_db)):
     for k, v in body.model_dump(exclude_unset=True).items():
         setattr(i, k, v)
     db.commit()
+    invalidate("catalog")
     return {"ok": True}
 
 
@@ -190,3 +193,23 @@ def orders(db: Session = Depends(get_db)):
 
 def _404():
     raise HTTPException(404, "Not found")
+
+
+# ----------------------------------------------------------------- operations
+
+
+@router.get("/ops")
+async def ops():
+    """Readiness, worker heartbeat, ARQ queue depth, outbox backlog and failures, DB pool."""
+    from app.services.ops import ops_report
+
+    return await ops_report()
+
+
+@router.post("/ops/outbox/retry")
+def retry_outbox(event_id: int | None = None, db: Session = Depends(get_db)):
+    """Put failed outbox events back in the queue (all, or one by id). Handlers
+    are idempotent, so a retry never repeats a side effect that already happened."""
+    from app.services.ops import retry_failed
+
+    return {"requeued": retry_failed(db, event_id)}

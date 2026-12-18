@@ -1,0 +1,3 @@
+# Cloudflare Pages: single-page app fallback. Every route the React router
+# handles (/squads/12, /orders/3, ...) serves index.html.
+/*    /index.html   200

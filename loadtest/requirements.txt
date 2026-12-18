@@ -1,0 +1,3 @@
+# Load testing only. Keep in its own virtualenv: locust's gevent patching
+# must not be imported into the app process.
+locust>=2.30

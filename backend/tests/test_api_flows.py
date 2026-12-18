@@ -147,7 +147,7 @@ def test_full_demo_squad_flow(client, users):
     for h in (b, c):
         assert client.post(f"/api/invites/code/{code}/join", headers=h).status_code == 200
 
-    it = client.post(f"/api/squads/{sid}/cart", headers=a, json={"item_id": str(plain["id"]), "quantity": 2}).json()
+    assert client.post(f"/api/squads/{sid}/cart", headers=a, json={"item_id": str(plain["id"]), "quantity": 2}).status_code == 200
     assert client.post(f"/api/squads/{sid}/cart", headers=b, json={"item_id": str(custom["id"])}).status_code == 422  # selection needed
     assert client.post(f"/api/squads/{sid}/cart", headers=b, json={"item_id": str(custom["id"]), "selection": sel}).status_code == 200
     cart = client.get(f"/api/squads/{sid}/cart", headers=c).json()

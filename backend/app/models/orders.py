@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.time import utcnow
@@ -41,6 +41,8 @@ class Order(Base):
     never involved Swiggy or money. Real orders store Swiggy ids exactly as returned."""
 
     __tablename__ = "orders"
+    # The live-order watcher: source = swiggy, status = placed, recent first.
+    __table_args__ = (Index("ix_orders_source_status_created", "source", "status", "created_at"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)

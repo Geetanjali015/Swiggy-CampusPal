@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/store/auth";
 import { toast } from "@/store/toast";
+import { wsUrl } from "@/lib/config";
 
 /**
  * Opens the authenticated WebSocket. Server messages are invalidation hints only:
@@ -20,15 +21,23 @@ export function useRealtime(squadId?: number): boolean {
     let ping: ReturnType<typeof setInterval> | undefined;
     let closed = false;
     let attempt = 0;
+    let wasConnected = false;
 
     const open = () => {
-      const proto = window.location.protocol === "https:" ? "wss" : "ws";
       const qs = new URLSearchParams({ token });
       if (squadId) qs.set("squad_id", String(squadId));
-      ws = new WebSocket(`${proto}://${window.location.host}/ws?${qs}`);
+      ws = new WebSocket(wsUrl(qs));
       ws.onopen = () => {
         attempt = 0;
         setConnected(true);
+        if (wasConnected) {
+          // Hints sent while we were disconnected are lost: refetch what this screen shows.
+          if (squadId) qc.invalidateQueries({ queryKey: ["squad", squadId] });
+          qc.invalidateQueries({ queryKey: ["squads"] });
+          qc.invalidateQueries({ queryKey: ["notifications"] });
+          qc.invalidateQueries({ queryKey: ["orders"] });
+        }
+        wasConnected = true;
         ping = setInterval(() => ws?.readyState === WebSocket.OPEN && ws.send("ping"), 25000);
       };
       ws.onmessage = (ev) => {
@@ -42,6 +51,9 @@ export function useRealtime(squadId?: number): boolean {
           // The squad summary embeds members, totals and the order, so refresh it on every hint.
           for (const scope of new Set([...(msg.scopes || []), "squad"])) qc.invalidateQueries({ queryKey: ["squad", msg.squadId, scope] });
           qc.invalidateQueries({ queryKey: ["squads"] });
+        } else if (msg.type === "order.invalidate") {
+          qc.invalidateQueries({ queryKey: ["orders"] });
+          qc.invalidateQueries({ queryKey: ["order"] });
         } else if (msg.type === "notification") {
           qc.invalidateQueries({ queryKey: ["notifications"] });
           if (msg.title && !squadId) toast.info(msg.title);
@@ -52,7 +64,9 @@ export function useRealtime(squadId?: number): boolean {
         if (ping) clearInterval(ping);
         if (closed || ev.code === 4401 || ev.code === 4403) return;
         attempt += 1;
-        retry = setTimeout(open, Math.min(1000 * 2 ** attempt, 15000));
+        // 1012 = server restarting (deploy): reconnect quickly, to another instance.
+        const delay = ev.code === 1012 ? 300 + Math.random() * 1200 : Math.min(1000 * 2 ** attempt, 15000);
+        retry = setTimeout(open, delay);
       };
     };
     open();

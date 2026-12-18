@@ -1,17 +1,33 @@
-# CampusBite architecture
+# CamPal architecture
 
-CampusBite is a **modular monolith**: one FastAPI process, one relational database and one React single-page app. There are no microservices and no background job system. Realtime updates go over WebSockets served by the same process.
+CamPal is a **modular monolith** with two process types built from one image: the FastAPI **API** (stateless, any number of instances) and the ARQ **worker** (background jobs).
+- **PostgreSQL** is the only permanent store.
+- **Redis** holds temporary data only: cache, rate limits, locks, realtime fan-out and the job queue.
+- There are no microservices.
+
+In local development, without Redis, everything runs in one process on SQLite. Production layout and operations: [DEPLOYMENT.md](DEPLOYMENT.md), [RUNBOOK.md](RUNBOOK.md) and [PRODUCTION_SCALING.md](PRODUCTION_SCALING.md).
 
 ```
  Browser (React SPA)
-   │  REST /api/*  (Bearer JWT: CampusBite session only)
+   │  REST /api/*  (Bearer JWT: CamPal session only)
    │  WS   /ws     (invalidation hints)
    ▼
- FastAPI app ──────────────► PostgreSQL / SQLite (SQLAlchemy 2, Alembic)
+ FastAPI API (N instances) ───────► PostgreSQL (SQLAlchemy 2, Alembic): users, squads, carts,
+   │        │                         payments, orders, outbox_events, payment_audit_events
+   │        └──► Redis ◄──── ARQ worker: outbox dispatch, reminders, order tracking, cleanup
    │
    └── integrations/swiggy_mcp ──► https://mcp.swiggy.com/food  (MCP Streamable HTTP)
                                    https://mcp.swiggy.com/auth/* (OAuth 2.1 + PKCE)
 ```
+
+### Reliability building blocks
+- **Transactional outbox** (`services/outbox.py`, `jobs/outbox.py`): business events are written in the same transaction as the change. The worker dispatches them, and a row is marked `done` only after its handler succeeded.
+- **Checkout state machine:** derived from `squads.status` (`squad_summary().phase`):
+  `CART_OPEN → CART_LOCKED → CONTRIBUTIONS_PENDING → CHECKOUT_READY → CHECKOUT_IN_PROGRESS → ORDER_CONFIRMED`, with `ORDER_FAILED` and `ORDER_CANCELLED` as side exits.
+  Transitions are guarded `UPDATE … WHERE status = …`, so two concurrent requests can't both lock a cart or both start checkout.
+- **Payment audit trail:** `payment_audit_events` (append-only). Contribution changes take a row lock.
+- **Swiggy refresh-token rotation** is serialised across instances with a Redis lock, and the connection is re-read after the lock is acquired.
+- **Startup data** (supported campus, development seed) runs under a PostgreSQL advisory lock, so instances booting together don't collide.
 
 ## Backend modules
 
@@ -92,7 +108,14 @@ open ──lock──► locked ──(swiggy) place──► ordering ──►
 {"type": "notification", "title": "Priya joined Hostel B pizza night"}
 ```
 
-The client turns each hint into TanStack Query invalidations, and the data is re-fetched over REST with normal permission checks. The hub runs in-process, so a deployment with several workers would need a shared broker (for example Redis pub/sub or Supabase Realtime) behind the same `publish_*` functions.
+The client turns each hint into TanStack Query invalidations, and the data is re-fetched over REST with normal permission checks.
+
+**Across instances.** Each process holds only its own sockets.
+- Every `publish_*` goes to one Redis pub/sub channel, and each API process delivers the message to the sockets it holds in that room. So a hint reaches the right sockets whichever instance, or the worker, produced it.
+- Without Redis (local development), delivery is in-process.
+- On a deploy, sockets are closed with code `1012`. The client reconnects within about a second and refetches anything it may have missed while disconnected.
+
+Supabase Realtime was deliberately not added. It would be a second realtime system for the same features, with its own authorization to maintain.
 
 ## Frontend
 
@@ -122,6 +145,8 @@ cd backend
 ```
 
 SQLite is the default for local work. Set `DATABASE_URL=postgresql+psycopg://…` for PostgreSQL. Datetimes are stored as naive UTC and serialised with a `Z` suffix.
+
+Migrations are additive. `python -m app.cli check-migrations` blocks a deploy when a pending revision drops, renames or rewrites anything without a `REVIEWED_DESTRUCTIVE` note (see RUNBOOK).
 
 ## Testing
 

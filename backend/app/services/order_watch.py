@@ -38,32 +38,48 @@ def _due(order: Order) -> bool:
     return (utcnow() - last).total_seconds() >= INTERVAL_SECONDS
 
 
-async def refresh_once() -> None:
-    db = SessionLocal()
-    try:
-        orders = db.scalars(select(Order).where(
-            Order.source == "swiggy", Order.is_simulated.is_(False), Order.status == "placed",
-            Order.swiggy_order_id.is_not(None), Order.created_at >= utcnow() - WATCH_WINDOW)).all()
-        for o in orders:
-            if not _due(o):
-                continue
-            owner = db.get(User, o.user_id)
-            try:
-                await tracking_service.refresh_tracking(FoodTools.for_user(db, owner.id), o)
-            except SwiggyError as exc:  # not connected / upstream issue: try again next round
-                log.info("tracking refresh skipped for order %s: %s", o.id, exc.message)
-                continue
-            squad = db.get(Squad, o.squad_id) if o.squad_id else None
-            notify_tracking_update(db, o, squad.name if squad else o.restaurant_name)
-            db.commit()
-            if squad is not None:
-                if o.status == "delivered" and squad.status == "ordered":
-                    from app.api.squads import _after_order_update
+def live_order_ids(db) -> list[int]:
+    return list(db.scalars(select(Order.id).where(
+        Order.source == "swiggy", Order.is_simulated.is_(False), Order.status == "placed",
+        Order.swiggy_order_id.is_not(None), Order.created_at >= utcnow() - WATCH_WINDOW)))
 
-                    _after_order_update(db, squad, o, owner)
-                publish_squad(squad.id, "order")
+
+async def refresh_order(db, order_id: int, *, force: bool = False) -> bool:
+    """Read Swiggy tracking for one placed order and notify on real changes.
+    Returns False when the order isn't due / isn't trackable."""
+    o = db.get(Order, order_id)
+    if o is None or o.source != "swiggy" or o.is_simulated or o.status != "placed" or not o.swiggy_order_id:
+        return False
+    if not force and not _due(o):
+        return False
+    owner = db.get(User, o.user_id)
+    try:
+        await tracking_service.refresh_tracking(FoodTools.for_user(db, owner.id), o)
+    except SwiggyError as exc:  # not connected / upstream issue: try again next round
+        log.info("tracking refresh skipped for order %s: %s", o.id, exc.message)
+        db.rollback()
+        return False
+    squad = db.get(Squad, o.squad_id) if o.squad_id else None
+    notify_tracking_update(db, o, squad.name if squad else o.restaurant_name)
+    db.commit()
+    if squad is not None:
+        if o.status == "delivered" and squad.status == "ordered":
+            from app.api.squads import _after_order_update
+
+            _after_order_update(db, squad, o, owner)
+        publish_squad(squad.id, "order")
+    return True
+
+
+async def refresh_once() -> int:
+    db = SessionLocal()
+    refreshed = 0
+    try:
+        for oid in live_order_ids(db):
+            refreshed += await refresh_order(db, oid)
     finally:
         db.close()
+    return refreshed
 
 
 async def run_forever() -> None:

@@ -7,6 +7,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -37,6 +38,7 @@ class Squad(Base):
     """One squad ORDER (an ordering session) of a ``SquadGroup``."""
 
     __tablename__ = "squads"
+    __table_args__ = (Index("ix_squads_status_deadline", "status", "order_deadline"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     group_id: Mapped[int | None] = mapped_column(ForeignKey("squad_groups.id", ondelete="CASCADE"), index=True)
@@ -80,7 +82,10 @@ class Squad(Base):
 
 class SquadMember(Base):
     __tablename__ = "squad_members"
-    __table_args__ = (UniqueConstraint("squad_id", "user_id", name="uq_squad_member"),)
+    __table_args__ = (
+        UniqueConstraint("squad_id", "user_id", name="uq_squad_member"),
+        Index("ix_squad_members_user_status", "user_id", "status"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     squad_id: Mapped[int] = mapped_column(ForeignKey("squads.id", ondelete="CASCADE"), index=True)
@@ -121,7 +126,7 @@ class SquadCartItem(Base):
     # {"format": "variantsV2"|"variations"|None, "variants": [...], "addons": [...]} with exact ids
     customizations: Mapped[dict] = mapped_column(JSON, default=dict)
     note: Mapped[str | None] = mapped_column(String(200))
-    shared_room_id: Mapped[int | None] = mapped_column(ForeignKey("shared_item_rooms.id", ondelete="SET NULL"))
+    shared_room_id: Mapped[int | None] = mapped_column(ForeignKey("shared_item_rooms.id", ondelete="SET NULL"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 

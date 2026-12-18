@@ -94,7 +94,7 @@ You need **Python 3.12+** and **Node.js 20+**. Run each block in a new PowerShel
 cd backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 Copy-Item ..\.env.example ..\.env
 alembic upgrade head
 python -m uvicorn app.main:app --reload --port 8000
@@ -115,6 +115,16 @@ npm run dev
 ```
 
 Open http://localhost:5173. The dev server proxies `/api` and `/ws` to the backend.
+
+This is the single-process development mode (SQLite, no Redis). To run the production layout locally (API + ARQ worker + Redis + PostgreSQL), use `docker compose --profile localdb up --build`. See [docs/DEVELOPMENT_WINDOWS.md](docs/DEVELOPMENT_WINDOWS.md).
+
+## Production
+
+CamPal is a modular monolith: a stateless FastAPI API and an ARQ worker, built from one image, with Supabase PostgreSQL, managed Redis and the frontend on Cloudflare Pages.
+
+- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): hosting, configuration, Supabase connection budget, Cloudflare, background jobs, deploy workflow, backups and DR, cost and scaling.
+- [docs/RUNBOOK.md](docs/RUNBOOK.md): health checks, alerts, incidents, rollback, destructive migrations, secret rotation.
+- [docs/PRODUCTION_SCALING.md](docs/PRODUCTION_SCALING.md): the audit, the implementation checklist, what was tested and how, load-test results and known limitations.
 
 ### Demo accounts
 
@@ -168,8 +178,13 @@ All settings are environment variables, documented in [`.env.example`](.env.exam
 - `SWIGGY_OAUTH_REDIRECT_URI`: must point at `/api/swiggy/oauth/callback` on your backend.
 - `DEMO_CATALOGUE_ENABLED` (default `true`): set `false` in production to turn off the sample restaurants and practice checkout.
 - `ALLOWED_CAMPUS_SLUGS` (default `srm-ist`): campuses users may choose. On startup CamPal makes sure SRM IST exists and moves the sample accounts onto it.
+- `REDIS_URL`: empty for single-process development. Required in production (cache, rate limits, locks, realtime across instances, background jobs).
+- `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_TRANSACTION_POOLER`: database pool per process. See the connection budget in DEPLOYMENT.md.
+- `SENTRY_DSN`, `OTEL_ENABLED`: optional error reporting and tracing.
 
-After pulling these changes, run `alembic upgrade head` (migration `c4a7e2b91d30`). It adds squads, member payments and payment records, creates one squad for every existing order, and fixes shared dishes that were in open carts twice.
+In `production` or `staging` the API and the worker refuse to start with unsafe settings. Check them with `python -m app.cli check-config`.
+
+After pulling these changes, run `alembic upgrade head`. Migration `d7f3a1c5e820` (additive) adds the outbox, the payment audit trail and indexes. Migration `c4a7e2b91d30` adds squads, member payments and payment records, creates one squad for every existing order, and fixes shared dishes that were in open carts twice.
 
 ## Tests
 
@@ -178,13 +193,16 @@ cd backend
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-The 68 tests cover:
+The 92 backend tests (89 run everywhere; 3 need a real Redis and run in CI) cover:
 - the allocation engine, including shared-item rounding
 - the MCP client, including retry policy, catalogue gating, argument validation and token refresh
 - all 20 Swiggy tool wrappers and services
 - API flows: auth, invites, a full squad order with a shared item and pay-first checkout
 - shared dishes counted once (2, 3 and 4 people; equal, percentage and portion splits; cancel, leave, duplicate share)
 - confirmation counts, the payment gate (failed, duplicate, expired, top-up, duplicate checkout), repeat squad orders and history, archive / restore / safe delete with permissions, one notification per order status, and the SRM-only campus rule
+- production infrastructure: Redis rate limits, cache invalidation and locks, cross-instance realtime delivery, the transactional outbox (written with the change, idempotent dispatch, backoff and failure), deduplicated reminders, payment audit trail, concurrent cart locking, health endpoints, production config validation and log redaction
+
+The same suite passes on PostgreSQL 16 (`$env:TEST_DATABASE_URL = "postgresql+psycopg://…/empty_db"`), and CI runs it on both. Frontend unit tests: `cd frontend; npm test`.
 
 **Every Swiggy test uses a mocked MCP transport.** A test fixture makes any real call to Swiggy fail. No test has been run against the live Swiggy server, because that needs a real account's phone number and OTP. See *Live integration test procedure* in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 

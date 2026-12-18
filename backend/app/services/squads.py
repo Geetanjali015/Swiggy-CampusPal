@@ -6,7 +6,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -21,7 +21,6 @@ from app.models import (
     SharedItemRoom,
     Squad,
     SquadCartItem,
-    SquadGroup,
     SquadMember,
     User,
 )
@@ -34,7 +33,7 @@ from app.services.allocation import (
     shared_weights,
     split_by_weights,
 )
-from app.services import payments
+from app.services import outbox, payments
 from app.services.events import log_activity, notify, publish_squad
 
 
@@ -239,8 +238,14 @@ def lock_cart(db: Session, squad: Squad, user: User) -> None:
     open_rooms = db.scalars(
         select(SharedItemRoom).where(SharedItemRoom.squad_id == squad.id, SharedItemRoom.status.in_(["open", "agreed"]))
     ).all()
-    squad.status = "locked"
-    squad.locked_at = utcnow()
+    # Atomic transition: two concurrent "lock" requests can't both succeed.
+    locked_at = utcnow()
+    res = db.execute(update(Squad).where(Squad.id == squad.id, Squad.status == "open")
+                     .values(status="locked", locked_at=locked_at))
+    if res.rowcount != 1:
+        db.rollback()
+        raise HTTPException(409, "The cart is already locked")
+    db.refresh(squad)
     squad.cart_snapshot = {
         "lockedAt": squad.locked_at.isoformat() + "Z",
         "items": [_item_snapshot(i) for i in items],
@@ -257,6 +262,8 @@ def lock_cart(db: Session, squad: Squad, user: User) -> None:
     if squad.restaurant_source == "demo":
         # The estimate is the bill for sample restaurants: approve it and open payments.
         approve_estimate(db, squad, user)
+    outbox.emit(db, outbox.SQUAD_LOCKED, "squad", squad.id, {"lockedAt": squad.cart_snapshot["lockedAt"]},
+                dedupe_key=f"squad.locked:{squad.id}:{squad.cart_snapshot['lockedAt']}")
     db.commit()
     publish_squad(squad.id, "squad", "cart", "activity", "shared", "bill")
 
@@ -495,6 +502,36 @@ def deadline_info(dt: datetime) -> dict:
     return {"at": dt, "passed": utcnow() > dt}
 
 
+def checkout_phase(db: Session, squad: Squad, pay: dict | None) -> str:
+    """The checkout state machine, derived from the stored status so there is one
+    source of truth (``squads.status``, changed only by guarded UPDATEs):
+
+      open                       CART_OPEN
+      locked, no approved bill   CART_LOCKED
+      locked, shares unpaid      CONTRIBUTIONS_PENDING
+      locked, everyone cleared   CHECKOUT_READY  (contributions complete)
+      locked after a failed try  ORDER_FAILED    (organizer may retry)
+      ordering                   CHECKOUT_IN_PROGRESS
+      ordered / completed        ORDER_CONFIRMED
+      cancelled                  ORDER_CANCELLED
+    """
+    st = squad.status
+    if st == "open":
+        return "CART_OPEN"
+    if st == "ordering":
+        return "CHECKOUT_IN_PROGRESS"
+    if st in ("ordered", "completed"):
+        return "ORDER_CONFIRMED"
+    if st == "cancelled":
+        return "ORDER_CANCELLED"
+    last = db.scalar(select(Order.status).where(Order.squad_id == squad.id).order_by(Order.id.desc()).limit(1))
+    if last == "failed":
+        return "ORDER_FAILED"
+    if not pay or not pay.get("open"):
+        return "CART_LOCKED"
+    return "CHECKOUT_READY" if pay.get("ready") else "CONTRIBUTIONS_PENDING"
+
+
 def squad_summary(db: Session, squad: Squad, viewer_id: int | None) -> dict:
     items = cart_items(db, squad)
     members = active_members(squad)
@@ -510,6 +547,7 @@ def squad_summary(db: Session, squad: Squad, viewer_id: int | None) -> dict:
     pay = payments.summary(db, squad, payments.collection_bill(db, squad)) if squad.status != "open" else None
     return {
         "id": squad.id,
+        "phase": checkout_phase(db, squad, pay),
         "group": {"id": group.id if group else None, "name": group.name if group else squad.name,
                   "archived": bool(group and group.archived_at), "orderNumber": order_number, "orderCount": order_count},
         "payments": pay,

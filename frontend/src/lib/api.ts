@@ -1,3 +1,4 @@
+import { apiUrl } from "@/lib/config";
 import { useAuth } from "@/store/auth";
 
 export interface SwiggyErrorInfo {
@@ -46,7 +47,7 @@ export async function api<T = unknown>(
     else url.searchParams.set(k, String(v));
   }
   const token = useAuth.getState().token;
-  const res = await fetch(url.pathname + url.search, {
+  const res = await fetch(apiUrl(url.pathname + url.search), {
     method: opts.method || (opts.body !== undefined ? "POST" : "GET"),
     headers: {
       ...(opts.body !== undefined ? { "Content-Type": "application/json" } : {}),

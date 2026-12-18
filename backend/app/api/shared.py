@@ -4,7 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.api.common import resolve_item
+from app.api.common import demo_item, resolve_item
+from starlette.concurrency import run_in_threadpool
 from app.api.deps import get_current_user
 from app.api.swiggy_common import swiggy_tools
 from app.db.session import get_db
@@ -28,15 +29,27 @@ class RoomCreateIn(BaseModel):
 
 @router.post("")
 async def create(squad_id: int, body: RoomCreateIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    squad, _ = svc.require_member(db, squad_id, user)
-    svc.ensure_cart_editable(squad)
-    tools = swiggy_tools(db, squad.organizer) if squad.restaurant_source == "swiggy" else None
-    item = await resolve_item(db, source=squad.restaurant_source, restaurant_id=squad.restaurant_ref, item_id=body.item_id,
-                              item_name=body.item_name, tools=tools, address_id=squad.swiggy_address_id)
-    room = rooms.create_room(db, squad, user, item, quantity=body.quantity, invitee_ids=body.invitee_ids,
-                             split_method=body.split_method, total_units=body.total_units, note=body.note,
-                             source_cart_item_id=body.source_cart_item_id)
-    return rooms.room_dict(room, user.id)
+    def prepare():
+        squad, _ = svc.require_member(db, squad_id, user)
+        svc.ensure_cart_editable(squad)
+        if squad.restaurant_source == "swiggy":
+            return squad, swiggy_tools(db, squad.organizer), None
+        return squad, None, demo_item(db, squad.restaurant_ref, body.item_id)
+
+    squad, tools, item = await run_in_threadpool(prepare)
+    if item is None:
+        item = await resolve_item(db, source=squad.restaurant_source, restaurant_id=squad.restaurant_ref,
+                                  item_id=body.item_id, item_name=body.item_name, tools=tools,
+                                  address_id=squad.swiggy_address_id)
+
+    def save():
+        db.refresh(squad)
+        room = rooms.create_room(db, squad, user, item, quantity=body.quantity, invitee_ids=body.invitee_ids,
+                                 split_method=body.split_method, total_units=body.total_units, note=body.note,
+                                 source_cart_item_id=body.source_cart_item_id)
+        return rooms.room_dict(room, user.id)
+
+    return await run_in_threadpool(save)
 
 
 @router.get("/{room_id}")

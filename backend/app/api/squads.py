@@ -2,12 +2,13 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.common import DEMO_PAYMENT_OPTIONS, require_demo_catalogue, price_or_422, resolve_item, start_order
+from app.api.common import DEMO_PAYMENT_OPTIONS, demo_item, price_or_422, require_demo_catalogue, resolve_item, start_order
+from starlette.concurrency import run_in_threadpool
 from app.api.deps import get_current_user, get_optional_user
 from app.api.swiggy_common import swiggy_tools
 from app.core.time import to_naive_utc, utcnow
@@ -31,6 +32,7 @@ from app.models import (
     User,
 )
 from app.schemas import iso, order_dict
+from app.services import outbox
 from app.services import payments as pay
 from app.services import squads as svc
 from app.services.events import log_activity, notify, order_status_notify, publish_squad
@@ -146,7 +148,8 @@ def create_squad(body: SquadCreateIn, user: User = Depends(get_current_user), db
 
 
 @router.get("/squads")
-def my_squads(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def my_squads(limit: int = Query(50, ge=1, le=100), user: User = Depends(get_current_user),
+              db: Session = Depends(get_db)):
     squads = db.scalars(
         select(Squad).join(SquadMember, SquadMember.squad_id == Squad.id)
         .where(SquadMember.user_id == user.id, SquadMember.status == "active")
@@ -162,6 +165,8 @@ def my_squads(user: User = Depends(get_current_user), db: Session = Depends(get_
             continue
         seen.add(key)
         latest.append(s)
+        if len(latest) >= limit:
+            break
     return [svc.squad_summary(db, s, user.id) for s in latest]
 
 
@@ -498,22 +503,37 @@ class CartAddIn(BaseModel):
 
 @router.post("/squads/{squad_id}/cart")
 async def add_cart_item(squad_id: int, body: CartAddIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    squad, _ = svc.require_member(db, squad_id, user)
-    svc.ensure_cart_editable(squad)
-    tools = swiggy_tools(db, squad.organizer) if squad.restaurant_source == "swiggy" else None
-    item = await resolve_item(db, source=squad.restaurant_source, restaurant_id=squad.restaurant_ref, item_id=body.item_id,
-                              item_name=body.item_name, tools=tools, address_id=squad.swiggy_address_id)
-    unit, canonical = price_or_422(item, body.selection)
-    svc.ensure_cart_editable(squad)  # re-check after the await
-    ci = SquadCartItem(squad_id=squad.id, user_id=user.id, item_ref=item["id"], name=item["name"], is_veg=item.get("isVeg"),
-                       unit_price_paise=unit, quantity=body.quantity, customizations=canonical, note=body.note)
-    db.add(ci)
-    me = svc.active_member(squad, user.id)
-    me.selections_done = False
-    log_activity(db, squad, user, "item_added", f"{user.name} added {body.quantity}× {item['name']}")
-    db.commit()
+    # Database work runs in the threadpool; only the Swiggy lookup awaits on the event loop.
+    def prepare():
+        squad, _ = svc.require_member(db, squad_id, user)
+        svc.ensure_cart_editable(squad)
+        if squad.restaurant_source == "swiggy":
+            return squad, swiggy_tools(db, squad.organizer), None
+        return squad, None, demo_item(db, squad.restaurant_ref, body.item_id)
+
+    squad, tools, item = await run_in_threadpool(prepare)
+    if item is None:
+        item = await resolve_item(db, source=squad.restaurant_source, restaurant_id=squad.restaurant_ref,
+                                  item_id=body.item_id, item_name=body.item_name, tools=tools,
+                                  address_id=squad.swiggy_address_id)
+
+    def save():
+        unit, canonical = price_or_422(item, body.selection)
+        db.refresh(squad)
+        svc.ensure_cart_editable(squad)  # re-check after the await
+        ci = SquadCartItem(squad_id=squad.id, user_id=user.id, item_ref=item["id"], name=item["name"],
+                           is_veg=item.get("isVeg"), unit_price_paise=unit, quantity=body.quantity,
+                           customizations=canonical, note=body.note)
+        db.add(ci)
+        me = svc.active_member(squad, user.id)
+        me.selections_done = False
+        log_activity(db, squad, user, "item_added", f"{user.name} added {body.quantity}× {item['name']}")
+        db.commit()
+        return ci.id
+
+    cid = await run_in_threadpool(save)
     publish_squad(squad.id, "cart", "members", "activity", "bill")
-    return {"id": ci.id}
+    return {"id": cid}
 
 
 class CartUpdateIn(BaseModel):
@@ -712,6 +732,9 @@ def demo_place(squad_id: int, body: DemoPlaceIn, user: User = Depends(get_curren
     log_activity(db, squad, user, "order_placed", f"{user.name} placed the order")
     notify(db, [m.user for m in svc.active_members(squad)], "order_confirmed", f"{squad.name}: order placed",
            f"Your squad order from {squad.restaurant_name} has been placed.", link=f"/orders/{order.id}", squad_id=squad.id)
+    db.flush()
+    outbox.emit(db, outbox.ORDER_CONFIRMED, "order", order.id, {"status": "placed", "squadId": squad.id, "source": "demo"},
+                dedupe_key=f"order:{order.id}:placed")
     db.commit()
     publish_squad(squad.id, "squad", "bill", "order", "activity", "payments")
     return order_dict(order)
@@ -829,7 +852,6 @@ async def squad_place(squad_id: int, body: PlaceIn, user: User = Depends(get_cur
 def _after_order_update(db: Session, squad: Squad, order: Order, actor: User) -> None:
     """Apply squad-level consequences of a (real) order status. Never claims
     success before Swiggy confirms."""
-    members = [m.user for m in svc.active_members(squad)]
     if order.status == "placed" and squad.status in ("ordering", "locked"):
         snap = svc.latest_snapshot(db, squad, "actual")
         if snap and snap.total_paise != order.total_paise:

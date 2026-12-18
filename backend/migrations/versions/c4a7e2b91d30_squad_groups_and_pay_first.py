@@ -25,6 +25,11 @@ down_revision: Union[str, Sequence[str], None] = "8eb525d799ea"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
+# Read by `python -m app.cli check-migrations` (deploy guard): this revision's
+# UPDATE/DELETE statements are a reviewed, scoped data fix (double-billed lines
+# in still-open carts only), not a schema-destructive change.
+REVIEWED_DESTRUCTIVE = "scoped data fix for double-billed shared items in open carts"
+
 
 def upgrade() -> None:
     op.create_table(

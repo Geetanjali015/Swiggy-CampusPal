@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.time import utcnow
@@ -15,6 +15,7 @@ class BillSnapshot(Base):
     checkout is never modified afterwards."""
 
     __tablename__ = "bill_snapshots"
+    __table_args__ = (Index("ix_bill_snapshots_squad_kind", "squad_id", "kind"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     squad_id: Mapped[int] = mapped_column(ForeignKey("squads.id", ondelete="CASCADE"), index=True)
@@ -44,7 +45,7 @@ class MemberAllocation(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     bill_id: Mapped[int] = mapped_column(ForeignKey("bill_snapshots.id", ondelete="CASCADE"), index=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     items_paise: Mapped[int] = mapped_column(Integer)
     charges_paise: Mapped[int] = mapped_column(Integer)
     discount_paise: Mapped[int] = mapped_column(Integer)
@@ -86,7 +87,7 @@ class MemberContribution(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     squad_id: Mapped[int] = mapped_column(ForeignKey("squads.id", ondelete="CASCADE"), index=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     bill_id: Mapped[int | None] = mapped_column(ForeignKey("bill_snapshots.id", ondelete="SET NULL"))
     amount_due_paise: Mapped[int] = mapped_column(Integer, default=0)
     amount_paid_paise: Mapped[int] = mapped_column(Integer, default=0)  # verified payments only
@@ -107,7 +108,7 @@ class PaymentTransaction(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     contribution_id: Mapped[int] = mapped_column(ForeignKey("member_contributions.id", ondelete="CASCADE"), index=True)
     squad_id: Mapped[int] = mapped_column(ForeignKey("squads.id", ondelete="CASCADE"), index=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     amount_paise: Mapped[int] = mapped_column(Integer)
     method: Mapped[str] = mapped_column(String(12), default="manual")
     reference: Mapped[str | None] = mapped_column(String(120))  # e.g. the member's UPI reference

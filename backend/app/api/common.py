@@ -33,15 +33,19 @@ def require_demo_catalogue() -> None:
         raise HTTPException(404, "Sample restaurants aren't available. Connect Swiggy to order.")
 
 
+def demo_item(db: Session, restaurant_id: str, item_id: str) -> dict:
+    item = catalog.get_item(db, restaurant_id, item_id)
+    if item is None:
+        raise HTTPException(404, "Item not found on this restaurant's menu")
+    return item
+
+
 async def resolve_item(
     db: Session, *, source: str, restaurant_id: str, item_id: str, item_name: str | None,
     tools: FoodTools | None, address_id: str | None,
 ) -> dict:
     if source == "demo":
-        item = catalog.get_item(db, restaurant_id, item_id)
-        if item is None:
-            raise HTTPException(404, "Item not found on this restaurant's menu")
-        return item
+        return demo_item(db, restaurant_id, item_id)
     if tools is None or not address_id or not item_name:
         raise HTTPException(422, "Swiggy items need the item name and a Swiggy address")
     return await food_service.fetch_item_details(tools, restaurant_id, item_id, item_name, address_id)

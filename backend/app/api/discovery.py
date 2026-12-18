@@ -7,6 +7,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.api.common import require_demo_catalogue
 from app.api.deps import get_current_user
@@ -16,9 +17,14 @@ from app.integrations.swiggy_mcp import food_service
 from app.models import Order, Squad, SquadMember, User
 from app.schemas import order_dict
 from app.services import catalog
+from app.services.cache import cached
 from app.services.squads import squad_summary
 
 router = APIRouter(prefix="/api", tags=["discovery"])
+
+# The sample catalogue is public and identical for every user; "open now" is
+# computed per request time, so entries are kept short.
+CATALOG_TTL = 60
 
 CATEGORIES = [
     {"key": "biryani", "label": "Biryani"},
@@ -43,12 +49,12 @@ def home(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
         .limit(3)
     ).unique()
     orders = db.scalars(select(Order).where(Order.user_id == user.id).order_by(Order.id.desc()).limit(4))
-    rests = catalog.search_restaurants(db)
+    rests = cached("catalog", "restaurants:all", CATALOG_TTL, lambda: catalog.search_restaurants(db))
     return {
         "categories": CATEGORIES,
         "offers": [r for r in rests if r["offer"]][:6],
         "restaurants": rests,
-        "popularDishes": catalog.popular_dishes(db),
+        "popularDishes": cached("catalog", "dishes:popular", CATALOG_TTL, lambda: catalog.popular_dishes(db)),
         "activeSquads": [squad_summary(db, s, user.id) for s in squads],
         "recentOrders": [order_dict(o) for o in orders],
         "source": "demo",
@@ -76,9 +82,17 @@ async def restaurants(
 ):
     if source == "demo":
         require_demo_catalogue()
-        return {"source": "demo", "restaurants": catalog.search_restaurants(
-            db, q, veg=veg, min_rating=min_rating, max_delivery=max_delivery, max_cost_for_two=max_cost_for_two,
-            offers_only=offers_only, open_only=open_only, cuisine=cuisine, sort=sort), "dishes": []}
+
+        def load():
+            return catalog.search_restaurants(
+                db, q, veg=veg, min_rating=min_rating, max_delivery=max_delivery, max_cost_for_two=max_cost_for_two,
+                offers_only=offers_only, open_only=open_only, cuisine=cuisine, sort=sort)
+
+        # Sync DB work runs in the threadpool so it never blocks the event loop.
+        # Free-text searches aren't cached (unbounded key space).
+        key = f"restaurants:{veg}:{min_rating}:{max_delivery}:{max_cost_for_two}:{offers_only}:{open_only}:{cuisine}:{sort}"
+        rows = await run_in_threadpool(load if q else (lambda: cached("catalog", key, CATALOG_TTL, load)))
+        return {"source": "demo", "restaurants": rows, "dishes": []}
     if not q:
         raise HTTPException(422, "Swiggy search needs a query (restaurant name, dish or cuisine)")
     tools = swiggy_tools(db, user)
@@ -99,9 +113,10 @@ async def restaurant_menu(
     if source == "demo":
         require_demo_catalogue()
         try:
-            m = catalog.menu(db, int(restaurant_id))
+            rid = int(restaurant_id)
         except ValueError:
-            m = None
+            raise HTTPException(404, "Restaurant not found") from None
+        m = await run_in_threadpool(cached, "catalog", f"menu:{rid}", CATALOG_TTL, lambda: catalog.menu(db, rid))
         if m is None:
             raise HTTPException(404, "Restaurant not found")
         return m
@@ -126,7 +141,8 @@ async def dish_search(
     if source == "demo":
         require_demo_catalogue()
         rid = int(restaurant_id) if restaurant_id and restaurant_id.isdigit() else None
-        return {"source": "demo", "items": catalog.search_dishes(db, q, veg, rid), "hasMore": False}
+        items = await run_in_threadpool(catalog.search_dishes, db, q, veg, rid)
+        return {"source": "demo", "items": items, "hasMore": False}
     tools, addr = _swiggy_context(db, user, squad_id, address_id)
     return await food_service.search_dishes(tools, q, addr, restaurant_id=restaurant_id, veg_only=veg, offset=offset)
 

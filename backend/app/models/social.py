@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.time import utcnow
@@ -11,6 +11,7 @@ from app.db.session import Base
 
 class ActivityEvent(Base):
     __tablename__ = "activity_events"
+    __table_args__ = (Index("ix_activity_squad_created", "squad_id", "created_at"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     squad_id: Mapped[int] = mapped_column(ForeignKey("squads.id", ondelete="CASCADE"), index=True)
@@ -25,6 +26,7 @@ class ActivityEvent(Base):
 
 class SquadMessage(Base):
     __tablename__ = "squad_messages"
+    __table_args__ = (Index("ix_messages_squad_created", "squad_id", "created_at"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     squad_id: Mapped[int] = mapped_column(ForeignKey("squads.id", ondelete="CASCADE"), index=True)
@@ -37,11 +39,17 @@ class SquadMessage(Base):
 
 class Notification(Base):
     __tablename__ = "notifications"
+    __table_args__ = (
+        Index("ix_notifications_user_created", "user_id", "created_at"),
+        # One reminder per (user, purpose): background jobs may run twice.
+        Index("uq_notification_dedupe", "user_id", "dedupe_key", unique=True),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    squad_id: Mapped[int | None] = mapped_column(ForeignKey("squads.id", ondelete="CASCADE"))
+    squad_id: Mapped[int | None] = mapped_column(ForeignKey("squads.id", ondelete="CASCADE"), index=True)
     type: Mapped[str] = mapped_column(String(40))
+    dedupe_key: Mapped[str | None] = mapped_column(String(120))
     title: Mapped[str] = mapped_column(String(160))
     body: Mapped[str | None] = mapped_column(String(400))
     link: Mapped[str | None] = mapped_column(String(300))

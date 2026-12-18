@@ -339,3 +339,8 @@ class SwiggyMcpClient:
                 "status": status,
             },
         )
+        from app.core.observability import count, record_ms
+
+        record_ms("mcp.tool_latency", (time.perf_counter() - started) * 1000, tool=tool, status=status)
+        if status != "ok":
+            count("mcp.tool_errors", tool=tool, kind=status)

@@ -17,11 +17,14 @@ class Campus(Base):
     longitude: Mapped[float | None] = mapped_column(Float)
     settings: Mapped[dict] = mapped_column(JSON, default=dict)
 
+    # Loaded on access (only the campus endpoints read them). Eager "selectin" here
+    # fired two extra queries every time ANY user or squad row was loaded (each one
+    # joins its campus): 10 of the 17 queries behind a squad page.
     pickup_locations = relationship(
-        "PickupLocation", cascade="all, delete-orphan", order_by="PickupLocation.id", lazy="selectin"
+        "PickupLocation", cascade="all, delete-orphan", order_by="PickupLocation.id", lazy="select"
     )
     order_windows = relationship(
-        "OrderWindow", cascade="all, delete-orphan", order_by="OrderWindow.start_time", lazy="selectin"
+        "OrderWindow", cascade="all, delete-orphan", order_by="OrderWindow.start_time", lazy="select"
     )
 
 
