@@ -1,4 +1,8 @@
-# CamPal
+# CamPal 🍔 - From cravings to checkout, together.
+<p align="center">
+<img width="2001" height="786" alt="image" src="https://github.com/user-attachments/assets/2d04f0eb-62e6-4303-bd5f-e99ca114d3b5" />
+
+</p>
 
 **Your Campus. Your Pals. Your Plates.** Group food ordering for college campuses, built for **Swiggy Food for Thought 2.0**.
 
