@@ -54,6 +54,7 @@ def auth_config():
         "supabaseUrl": s.supabase_url if s.auth_provider == "supabase" else None,
         "supabaseAnonKey": s.supabase_anon_key if s.auth_provider == "supabase" else None,
         "demoLoginEnabled": s.seed_demo_data and s.environment != "production",
+        "demoCatalogue": s.demo_catalogue_enabled,
     }
 
 
@@ -63,7 +64,10 @@ def signup(body: SignupIn, db: Session = Depends(get_db)):
     email = body.email.lower()
     if db.scalar(select(User).where(User.email == email)):
         raise HTTPException(409, "An account with this email already exists")
-    user = User(name=body.name.strip(), email=email, password_hash=hash_password(body.password), campus_id=body.campus_id)
+    from app.services.campuses import resolve_campus_id
+
+    user = User(name=body.name.strip(), email=email, password_hash=hash_password(body.password),
+                campus_id=resolve_campus_id(db, body.campus_id))
     db.add(user)
     db.commit()
     return {"token": create_access_token(user.id), "user": user_dict(user)}

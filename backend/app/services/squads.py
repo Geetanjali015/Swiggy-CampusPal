@@ -18,10 +18,10 @@ from app.models import (
     Invitation,
     MemberAllocation,
     Order,
-    Settlement,
     SharedItemRoom,
     Squad,
     SquadCartItem,
+    SquadGroup,
     SquadMember,
     User,
 )
@@ -34,6 +34,7 @@ from app.services.allocation import (
     shared_weights,
     split_by_weights,
 )
+from app.services import payments
 from app.services.events import log_activity, notify, publish_squad
 
 
@@ -42,7 +43,7 @@ from app.services.events import log_activity, notify, publish_squad
 
 def get_squad(db: Session, squad_id: int) -> Squad:
     squad = db.get(Squad, squad_id)
-    if squad is None:
+    if squad is None or (squad.group is not None and squad.group.deleted_at is not None):
         raise HTTPException(404, "Squad not found")
     return squad
 
@@ -249,7 +250,13 @@ def lock_cart(db: Session, squad: Squad, user: User) -> None:
         r.status = "cancelled"
     log_activity(db, squad, user, "cart_locked", f"{user.name} locked the cart ({len(items)} items)")
     notify(db, [m.user for m in active_members(squad)], "cart_locked", f"{squad.name}: cart locked",
-           "The organizer is reviewing the order.", link=f"/squads/{squad.id}/bill", squad_id=squad.id, exclude_user_id=user.id)
+           "Your share is final. Pay the organizer so the order can be placed." if squad.restaurant_source == "demo"
+           else "The organizer is fetching Swiggy's final bill. You'll be asked to pay your share next.",
+           link=f"/squads/{squad.id}/payments", squad_id=squad.id, exclude_user_id=user.id)
+    db.flush()
+    if squad.restaurant_source == "demo":
+        # The estimate is the bill for sample restaurants: approve it and open payments.
+        approve_estimate(db, squad, user)
     db.commit()
     publish_squad(squad.id, "squad", "cart", "activity", "shared", "bill")
 
@@ -264,6 +271,7 @@ def unlock_cart(db: Session, squad: Squad, user: User) -> None:
     squad.cart_snapshot = None
     for b in db.scalars(select(BillSnapshot).where(BillSnapshot.squad_id == squad.id, BillSnapshot.kind != "final")):
         b.superseded = True
+    payments.suspend_collection(db, squad)
     log_activity(db, squad, user, "cart_unlocked", f"{user.name} unlocked the cart")
     db.commit()
     publish_squad(squad.id, "squad", "cart", "activity", "bill")
@@ -325,14 +333,24 @@ def _save_snapshot(db: Session, squad: Squad, kind: str, source: str, result, ch
     return snap
 
 
-def compute_estimate(db: Session, squad: Squad, *, persist: bool) -> dict:
+def approve_estimate(db: Session, squad: Squad, user: User) -> BillSnapshot:
+    """Persist and approve the estimate (sample restaurants), then open payments."""
+    est = compute_estimate(db, squad, persist=True, commit=False)
+    snap = db.get(BillSnapshot, est["snapshotId"])
+    snap.approved_by, snap.approved_at = user.id, utcnow()
+    db.flush()
+    payments.open_collection(db, squad, snap, user)
+    return snap
+
+
+def compute_estimate(db: Session, squad: Squad, *, persist: bool, commit: bool = True) -> dict:
     items = cart_items(db, squad)
     pairs = bill_lines_from_items(db, items)
     lines = [bl for _, bl in pairs]
     item_total = sum(ln.amount_paise for ln in lines)
     if squad.restaurant_source == "demo":
         charges = estimate_demo_charges(item_total, len(lines))
-        note = "Demo estimate: taxes and fees use a sample schedule."
+        note = "Taxes and fees are calculated with CamPal's standard schedule for this restaurant."
     else:
         charges = Charges()
         note = "Food only. Swiggy's taxes, delivery and discounts appear once the organizer syncs the real Swiggy cart."
@@ -344,7 +362,8 @@ def compute_estimate(db: Session, squad: Squad, *, persist: bool) -> dict:
     snap_id = None
     if persist:
         snap = _save_snapshot(db, squad, "estimate", squad.restaurant_source, result, charges, lines)
-        db.commit()
+        if commit:
+            db.commit()
         snap_id = snap.id
     return {"snapshotId": snap_id, "note": note, **_result_dict(db, squad, result, charges, lines)}
 
@@ -444,7 +463,8 @@ def latest_snapshot(db: Session, squad: Squad, kind: str) -> BillSnapshot | None
 
 
 def finalize_bill(db: Session, squad: Squad, snap: BillSnapshot, order: Order) -> BillSnapshot:
-    """Freeze the approved snapshot as FINAL and open settlements. Never changed afterwards."""
+    """Freeze the approved snapshot as FINAL. Never changed afterwards. Members
+    already paid their shares before checkout, so no settlement is opened."""
     if latest_snapshot(db, squad, "final"):
         return latest_snapshot(db, squad, "final")
     final = BillSnapshot(
@@ -460,10 +480,6 @@ def finalize_bill(db: Session, squad: Squad, snap: BillSnapshot, order: Order) -
         db.add(MemberAllocation(bill_id=final.id, user_id=a.user_id, items_paise=a.items_paise,
                                 charges_paise=a.charges_paise, discount_paise=a.discount_paise,
                                 total_paise=a.total_paise, lines=a.lines))
-        db.add(Settlement(
-            squad_id=squad.id, user_id=a.user_id, bill_id=final.id, amount_paise=a.total_paise,
-            status="organizer_self" if a.user_id == squad.organizer_id else ("confirmed" if a.total_paise == 0 else "pending"),
-        ))
     db.flush()
     return final
 
@@ -486,8 +502,17 @@ def squad_summary(db: Session, squad: Squad, viewer_id: int | None) -> dict:
     for it in items:
         by_user[it.user_id] = by_user.get(it.user_id, 0) + it.unit_price_paise * it.quantity
     me = active_member(squad, viewer_id) if viewer_id else None
+    group = squad.group
+    order_number = order_count = 1
+    if group is not None:
+        ids = list(db.scalars(select(Squad.id).where(Squad.group_id == group.id).order_by(Squad.id)))
+        order_count, order_number = len(ids), (ids.index(squad.id) + 1 if squad.id in ids else len(ids))
+    pay = payments.summary(db, squad, payments.collection_bill(db, squad)) if squad.status != "open" else None
     return {
         "id": squad.id,
+        "group": {"id": group.id if group else None, "name": group.name if group else squad.name,
+                  "archived": bool(group and group.archived_at), "orderNumber": order_number, "orderCount": order_count},
+        "payments": pay,
         "name": squad.name,
         "status": squad.status,
         "isPrivate": squad.is_private,

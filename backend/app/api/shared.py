@@ -23,6 +23,7 @@ class RoomCreateIn(BaseModel):
     split_method: str = Field(default="equal", pattern="^(equal|percentage|quantity)$")
     total_units: int | None = Field(default=None, ge=2, le=50)
     note: str | None = Field(default=None, max_length=300)
+    source_cart_item_id: int | None = None
 
 
 @router.post("")
@@ -33,7 +34,8 @@ async def create(squad_id: int, body: RoomCreateIn, user: User = Depends(get_cur
     item = await resolve_item(db, source=squad.restaurant_source, restaurant_id=squad.restaurant_ref, item_id=body.item_id,
                               item_name=body.item_name, tools=tools, address_id=squad.swiggy_address_id)
     room = rooms.create_room(db, squad, user, item, quantity=body.quantity, invitee_ids=body.invitee_ids,
-                             split_method=body.split_method, total_units=body.total_units, note=body.note)
+                             split_method=body.split_method, total_units=body.total_units, note=body.note,
+                             source_cart_item_id=body.source_cart_item_id)
     return rooms.room_dict(room, user.id)
 
 

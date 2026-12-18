@@ -54,6 +54,12 @@ class Settings(BaseSettings):
 
     # --- Demo
     seed_demo_data: bool = True
+    # Sample restaurants with practice (simulated) checkout, for development and
+    # demos. Set false in production: customers then only see live Swiggy data.
+    demo_catalogue_enabled: bool = True
+
+    # --- Campuses offered at sign-up (comma-separated slugs)
+    allowed_campus_slugs: str = "srm-ist"
 
     @property
     def cors_origin_list(self) -> list[str]:

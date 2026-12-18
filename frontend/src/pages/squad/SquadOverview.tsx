@@ -10,6 +10,7 @@ import { toast } from "@/store/toast";
 import type { Invite } from "@/lib/types";
 import { Avatar, ConfirmDialog, Modal, Notice, Spinner } from "@/components/ui";
 import { useSquad } from "./SquadLayout";
+import { SquadGroupPanel } from "./SquadGroupPanel";
 
 function useSquadAction(squadId: number) {
   const qc = useQueryClient();
@@ -41,13 +42,15 @@ export default function SquadOverview() {
     setConfirm(null);
   };
 
+  const placed = ["ordering", "ordered", "completed"].includes(s.status);
   const steps = [
     { done: s.memberCount > 1, label: "Members join with the invite link, QR or code" },
-    { done: s.itemCount > 0, label: "Everyone adds their own items (shared items are agreed in a room)" },
-    { done: s.status !== "open", label: "Organizer locks the cart — an immutable snapshot is taken" },
-    { done: ["ordering", "ordered", "completed"].includes(s.status), label: "Organizer reviews the bill and places one order" },
-    { done: s.status === "completed", label: "Members repay their exact share; organizer confirms" },
+    { done: s.itemCount > 0, label: "Everyone adds their own items; a shared dish is agreed in its room and counted once" },
+    { done: s.status !== "open" && s.status !== "cancelled", label: "Organizer locks the cart and the final bill is approved" },
+    { done: placed || !!s.payments?.ready, label: "Every member pays their exact share before ordering; the organizer confirms each payment" },
+    { done: placed, label: "Organizer places one order once everyone has paid" },
   ];
+  const pay = s.payments;
 
   return (
     <div className="grid gap-5 lg:grid-cols-[1fr_340px]">
@@ -58,13 +61,16 @@ export default function SquadOverview() {
         )}
         {s.status === "locked" && (
           <Notice tone="info">
-            The cart is locked. {isOrganizer ? <>Review the bill and <Link className="font-semibold underline" to="checkout">check out</Link>.</> : "The organizer is reviewing the bill and will place the order."}
+            The cart is locked.{" "}
+            {pay?.open
+              ? <>Everyone pays their share before the order is placed: <b>{pay.paidCount} / {pay.memberCount} paid</b>. <Link className="font-semibold underline" to="payments">Open payments</Link></>
+              : isOrganizer ? <>Review the bill in <Link className="font-semibold underline" to="checkout">checkout</Link> to open payments.</> : "The organizer is finalising the bill. You'll be asked to pay your share next."}
           </Notice>
         )}
         {s.order && (
-          <Notice tone={s.order.isSimulated ? "demo" : "success"}>
-            {s.order.isSimulated ? "Simulated order placed (demo mode, no real food or payment). " : `Swiggy order ${s.order.swiggyOrderId ?? ""} — ${s.order.statusText ?? s.order.status}. `}
-            <Link to="tracking" className="font-semibold underline">Track</Link> · <Link to="settlement" className="font-semibold underline">Settle up</Link>
+          <Notice tone="success">
+            {s.order.isSimulated ? "Order placed. " : `Swiggy order ${s.order.swiggyOrderId ?? ""} — ${s.order.statusText ?? s.order.status}. `}
+            <Link to="tracking" className="font-semibold underline">Track</Link> · <Link to="payments" className="font-semibold underline">Payment receipts</Link>
           </Notice>
         )}
 
@@ -125,6 +131,22 @@ export default function SquadOverview() {
       </div>
 
       <aside className="space-y-5">
+        {pay?.open && s.status === "locked" && (
+          <Link to="payments" className="card block space-y-2 p-5 transition hover:border-brand-100">
+            <div className="flex items-baseline justify-between">
+              <h2 className="section-title">Payments</h2>
+              <span className="text-sm font-bold">{pay.paidCount} / {pay.memberCount} paid</span>
+            </div>
+            <div className="h-2 overflow-hidden rounded-full bg-cp-light">
+              <div className={cx("h-full rounded-full transition-[width] duration-500", pay.ready ? "bg-veg" : "bg-brand")} style={{ width: `${pay.memberCount ? (pay.paidCount / pay.memberCount) * 100 : 0}%` }} />
+            </div>
+            <p className="text-xs text-muted">
+              Collected {rupees(pay.collected)} · Remaining {rupees(pay.remaining)}
+              {pay.pendingNames.length > 0 && <> · Waiting for {pay.pendingNames.join(", ")}</>}
+            </p>
+          </Link>
+        )}
+        <SquadGroupPanel squad={s} isOrganizer={isOrganizer} />
         <section className="card space-y-2 p-5 text-sm">
           <h2 className="section-title mb-1">Details</h2>
           <Row k="Joining closes" v={dateTime(s.joinDeadline)} />
@@ -175,6 +197,7 @@ export default function SquadOverview() {
         onConfirm={() => run(() => post(`/api/squads/${s.id}/lock`), "Cart locked")}
       >
         <p>Nobody (including you) can add, edit or remove items while locked. Open shared-item rooms that haven't agreed will be closed.</p>
+        {s.restaurant.source === "demo" && <p>The bill is finalised at lock and every member is asked to pay their share.</p>}
         <p>{s.members.filter((m) => !m.selectionsDone && m.role !== "organizer").length} member(s) haven't marked themselves done.</p>
       </ConfirmDialog>
       <ConfirmDialog

@@ -8,6 +8,8 @@ export interface AuthConfig {
   supabaseUrl: string | null;
   supabaseAnonKey: string | null;
   demoLoginEnabled: boolean;
+  /** Practice restaurants exist only in development; production turns them off. */
+  demoCatalogue?: boolean;
 }
 
 let configPromise: Promise<AuthConfig> | null = null;

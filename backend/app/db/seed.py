@@ -181,24 +181,16 @@ def seed_if_empty() -> None:
         if db.scalar(select(Campus.id).limit(1)) is not None:
             return
         log.info("Seeding SAMPLE demo data")
-        campus = Campus(name="Greenfield Institute of Technology", slug="greenfield-it", city="Bengaluru",
-                        latitude=12.9716, longitude=77.5946, settings={"sample": True})
+        from app.services.campuses import SRM_IST
+
+        campus = Campus(name=SRM_IST["name"], slug=SRM_IST["slug"], city=SRM_IST["city"],
+                        latitude=SRM_IST["latitude"], longitude=SRM_IST["longitude"], settings={})
         db.add(campus)
         db.flush()
-        for name, desc in [("Main Gate", "Security cabin at the main entrance"),
-                           ("Hostel Block A Lobby", "Ground floor reception"),
-                           ("Library Steps", "Front steps of the central library"),
-                           ("Food Court Entrance", "Near the north parking")]:
+        for name, desc in SRM_IST["pickups"]:
             db.add(PickupLocation(campus_id=campus.id, name=name, description=desc))
-        for name, s, e in [("Breakfast", "07:30", "10:00"), ("Lunch", "12:00", "14:30"),
-                           ("Evening snacks", "16:30", "18:30"), ("Dinner", "19:30", "23:00")]:
-            db.add(OrderWindow(campus_id=campus.id, name=name, start_time=s, end_time=e))
-        campus2 = Campus(name="Riverside College of Arts & Science", slug="riverside-cas", city="Chennai",
-                         latitude=13.0827, longitude=80.2707, settings={"sample": True})
-        db.add(campus2)
-        db.flush()
-        db.add(PickupLocation(campus_id=campus2.id, name="Admin Block", description="Front lawn"))
-        db.add(OrderWindow(campus_id=campus2.id, name="Lunch", start_time="12:30", end_time="14:00"))
+        for name, s_, e in SRM_IST["windows"]:
+            db.add(OrderWindow(campus_id=campus.id, name=name, start_time=s_, end_time=e))
 
         pw = hash_password(DEMO_PASSWORD)
         for name, email, admin, prefs in [

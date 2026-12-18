@@ -38,12 +38,20 @@ Visitors who aren't signed in see the CamPal homepage at `/` (it is also always 
 
 ### The squad experience
 
-- **One colour palette**: every squad page (overview, cart, shared items, bill, checkout, settle up, chat and activity, invite, creating and joining a squad, and squad dialogs) uses the same orange, neutral and typography system as the discovery pages. The active squad tab has an orange underline that slides between tabs.
+- **Pay before ordering**: when the organizer locks the cart (and, for Swiggy, approves Swiggy's actual bill) the cart is frozen and **Payments** opens. Every member sees their food, taxes and fees, discount and final amount, and a live **x / y members paid** bar with the amount collected, the amount remaining and who is still pending. Statuses are *Pending*, *Payment initiated*, *Payment successful*, *Payment failed* and *Payment expired*. The backend refuses checkout until every member has paid, and a duplicate click can't place two orders.
+- **Manual payments, stated honestly**: CamPal has no payment gateway. A member pays the organizer by UPI or cash and taps *I've paid*; it only counts once the organizer marks it **Received** (or *Not received*, which fails it). If the bill changes after re-locking, verified money is kept, unverified reports expire, and members only top up the difference (or see what they're owed back).
+- **Shared dishes counted once**: a dish shared from your cart replaces your own copy when it's added, so ₹99 shared by two people is ₹49.50 each and the order contains it once. The cart shows shared dishes in their own section with each person's share. Rounding never creates or loses a paisa (₹100 three ways is ₹33.34 / ₹33.33 / ₹33.33).
+- **Confirmation counts** use every active participant ("1/2 confirmed", never "1/1"), with *Awaiting confirmations*, *Partially confirmed*, *Everyone confirmed* or *Cancelled*.
+- **Squads and squad orders**: a squad is a persistent group; each order is separate. After an order, the organizer can **Start new squad order** (any restaurant, fresh cart, bill and payments, members invited automatically), and anyone can **View previous orders** and **View members**. **Squad settings** lets the organizer archive (move to Past), restore, or delete a squad. Delete is only allowed when nothing was ordered or paid; otherwise the reason is shown and archiving is offered.
+- **Order notifications**: members get one in-app notification per real status change (placed, payment, preparing, out for delivery, delivered, cancelled). Statuses come from what Swiggy returns; a background check refreshes live Swiggy orders every 45 seconds. Each notification links to its order.
+- **SRM only**: CamPal currently supports **SRM Institute of Science and Technology**. Sign-up and profile only offer SRM, and the backend rejects other campuses.
+
+- **One colour palette**: every squad page (overview, cart, shared items, bill, checkout, payments, chat and activity, invite, creating and joining a squad, and squad dialogs) uses the same orange, neutral and typography system as the discovery pages. The active squad tab has an orange underline that slides between tabs.
 - **Sharing a dish**: on a squad's menu, once a dish is in your cart, **✨ Share with your squad ✨** appears beside its name. It opens the existing shared-item workflow (preferences, proposals, split, confirmation of the exact same version). It isn't shown for dishes you haven't added, and it disappears if you remove the dish.
 - **Shared Items page**: shows the shared items, or an empty state ("No shared items yet") when there are none. New shared items appear there automatically.
 - **Squad indicators on the menu**: dishes show **In squad cart** and **Also picked by …** so you can see what others are ordering.
 - **Live activity**: when a member adds an item, the event arrives over the existing realtime connection and slides into the top of the activity feed with a short highlight; older entries glide down. Each event animates once and is never duplicated. Every entry shows the member's avatar, name and time.
-- **Avatars**: each user can choose one of 12 food-character avatars on their profile page. The choice is saved to their account and appears in the navigation bar, member lists, the squad cart, chat, the activity feed, shared items, the bill and settle up.
+- **Avatars**: each user can choose one of 12 food-character avatars on their profile page. The choice is saved to their account and appears in the navigation bar, member lists, the squad cart, chat, the activity feed, shared items, the bill and payments.
 - **Small animations**: buttons press in slightly, cart totals pulse when they change, new cart rows and shared items slide in, confirmations pop in, and tabs fade in. All animations are turned off when the system's *reduce motion* setting is on.
 
 ### Design system
@@ -66,11 +74,11 @@ Headings use **Outfit** and body text uses **Inter** (bundled with `@fontsource-
 
 | | Demo mode | Swiggy mode |
 |---|---|---|
-| Restaurants and menus | Fictional seed catalogue, labelled **Demo data** everywhere | Live, from Swiggy's MCP server |
-| Checkout | **Simulated**; no food is ordered and no money moves | A real order on the organizer's own Swiggy account |
+| Restaurants and menus | CamPal's own sample catalogue (shown as *CamPal restaurants*) | Live, from Swiggy's MCP server, marked with the Swiggy logo |
+| Checkout | A practice order recorded in CamPal; nothing is sent to Swiggy and nothing is charged (stated at checkout and on the order) | A real order on the organizer's own Swiggy account |
 | Needs | Nothing | Each user connects Swiggy (phone + OTP on Swiggy's page) |
 
-The two modes are never mixed. If a live Swiggy call fails, the error is shown, with the tool name and Swiggy's message. CamPal never quietly falls back to demo data.
+The sample catalogue is for development and demos. Set `DEMO_CATALOGUE_ENABLED=false` in production and it disappears from the UI and the API, so customers only see Swiggy restaurants. The two modes are never mixed. If a live Swiggy call fails, the error is shown, with the tool name and Swiggy's message. CamPal never quietly falls back to demo data.
 
 ## Run it locally (Windows PowerShell)
 
@@ -127,8 +135,8 @@ To act as two squad members at once, use two browser profiles (or one normal win
 5. Both of you add food. Keep **Chat & activity** open in one window and watch the other person's items slide into the live feed.
 6. Priya adds a pizza, then taps **✨ Share with your squad ✨** beside its name and invites Aditi.
 7. In the shared room, Aditi joins and proposes *Large, 60/40*. Priya states a different preference. The disagreement is shown, but nothing changes until Priya confirms. Once she confirms, anyone in the room can add it to the cart.
-8. Aditi locks the cart and opens **Checkout**: she reviews the split, approves it, and places a *simulated* order.
-9. Priya marks her share as paid under **Settle up**, and Aditi confirms it.
+8. Aditi locks the cart. **Payments** opens: Priya sees her exact share and taps *I've paid*; Aditi marks it **Received**. Checkout stays blocked until everyone has paid.
+9. Aditi places the order from **Checkout**, then uses **Start new squad order** on the overview to order again with the same squad from a different restaurant.
 
 ## Using real Swiggy (Swiggy mode)
 
@@ -154,6 +162,10 @@ All settings are environment variables, documented in [`.env.example`](.env.exam
 - `AUTH_PROVIDER`: `local` (built in) or `supabase` (also set `SUPABASE_URL`, `SUPABASE_ANON_KEY` and `SUPABASE_JWT_SECRET`; the frontend reads the public values from `/api/auth/config`).
 - `SECRET_KEY` and `TOKEN_ENCRYPTION_KEY`: both are required in production.
 - `SWIGGY_OAUTH_REDIRECT_URI`: must point at `/api/swiggy/oauth/callback` on your backend.
+- `DEMO_CATALOGUE_ENABLED` (default `true`): set `false` in production to turn off the sample restaurants and practice checkout.
+- `ALLOWED_CAMPUS_SLUGS` (default `srm-ist`): campuses users may choose. On startup CamPal makes sure SRM IST exists and moves the sample accounts onto it.
+
+After pulling these changes, run `alembic upgrade head` (migration `c4a7e2b91d30`). It adds squads, member payments and payment records, creates one squad for every existing order, and fixes shared dishes that were in open carts twice.
 
 ## Tests
 
@@ -162,11 +174,13 @@ cd backend
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-The 50 tests cover:
-- the allocation engine
+The 68 tests cover:
+- the allocation engine, including shared-item rounding
 - the MCP client, including retry policy, catalogue gating, argument validation and token refresh
 - all 20 Swiggy tool wrappers and services
-- API flows: auth, invites, a full squad order with a shared item, simulated checkout and settlement
+- API flows: auth, invites, a full squad order with a shared item and pay-first checkout
+- shared dishes counted once (2, 3 and 4 people; equal, percentage and portion splits; cancel, leave, duplicate share)
+- confirmation counts, the payment gate (failed, duplicate, expired, top-up, duplicate checkout), repeat squad orders and history, archive / restore / safe delete with permissions, one notification per order status, and the SRM-only campus rule
 
 **Every Swiggy test uses a mocked MCP transport.** A test fixture makes any real call to Swiggy fail. No test has been run against the live Swiggy server, because that needs a real account's phone number and OTP. See *Live integration test procedure* in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
@@ -215,6 +229,16 @@ docs/
 ```
 
 ## Changelog
+
+### Post-testing fixes
+- **Bug: shared dish billed twice.** Sharing a dish that was already in your cart added a second line, so the creator paid for it twice. The original line now becomes the shared one (and comes back if the share is cancelled); the migration fixes existing open carts.
+- **Bug: "1/1 confirmed" with two people.** Counts now come from the backend and include every active participant.
+- **Pay before ordering** replaces settle-up after the order. Old orders keep their settle-up records under Payments.
+- **Squads vs. squad orders**: start a new order for the same squad, view previous orders, archive, restore and safe delete.
+- **Live order-status notifications**, sent once per status.
+- **Swiggy logo** on sign-in, discovery, Swiggy checkout, the Swiggy connection page, Swiggy order confirmation and the app footer ("CamPal — Powered by Swiggy Food integration"; no endorsement is claimed).
+- Violet accents replaced with the CamPal peach (#FBC8A9); per-card "Demo data" and "Simulated" badges removed from customer pages.
+- SRM Institute of Science and Technology is the only campus.
 
 ### Squad experience refinements
 - Squad pages use the discovery colour palette and typography; dark navy buttons became orange or neutral, and secondary actions are white with a light border.

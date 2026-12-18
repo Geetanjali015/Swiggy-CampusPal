@@ -10,6 +10,7 @@ from app.core.time import utcnow
 from app.db.session import get_db
 from app.models import Campus, Notification, User
 from app.schemas import campus_dict, notification_dict, user_dict
+from app.services.campuses import resolve_campus_id, supported_campuses
 
 router = APIRouter(prefix="/api", tags=["users"])
 
@@ -31,8 +32,8 @@ def me(user: User = Depends(get_current_user)):
 @router.patch("/me")
 def update_me(body: ProfileIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     data = body.model_dump(exclude_unset=True)
-    if "campus_id" in data and data["campus_id"] is not None and db.get(Campus, data["campus_id"]) is None:
-        raise HTTPException(422, "Unknown campus")
+    if "campus_id" in data and data["campus_id"] is not None and data["campus_id"] != user.campus_id:
+        data["campus_id"] = resolve_campus_id(db, data["campus_id"])
     if "food_preferences" in data:
         allowed = {"veg", "non-veg", "vegan", "jain", "egg", "spicy", "no-onion-garlic", "healthy"}
         data["food_preferences"] = [p for p in data["food_preferences"] or [] if p in allowed]
@@ -45,7 +46,7 @@ def update_me(body: ProfileIn, user: User = Depends(get_current_user), db: Sessi
 
 @router.get("/campuses")
 def campuses(db: Session = Depends(get_db)):
-    return [campus_dict(c) for c in db.scalars(select(Campus).order_by(Campus.name))]
+    return [campus_dict(c) for c in supported_campuses(db)]
 
 
 @router.get("/campuses/{campus_id}")

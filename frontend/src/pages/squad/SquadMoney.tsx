@@ -4,8 +4,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Check, CheckCircle2, Clock, CreditCard, RefreshCw, Tag, Wallet } from "lucide-react";
 import { api, ApiError, errorMessage, post } from "@/lib/api";
 import { cx, dateTime, rupees } from "@/lib/format";
-import type { Bill, BillSnapshot, Order, PaymentOptions, Settlements, Squad, SwiggyCart } from "@/lib/types";
-import { Avatar, ConfirmDialog, Empty, ErrorBox, Notice, PageLoader, SimulatedBadge, SourceBadge, Spinner } from "@/components/ui";
+import type { Bill, BillMemberLine, BillSnapshot, ContributionRow, ContributionStatus, Order, PaymentOptions, Settlements, Squad, SquadPayments, SwiggyCart } from "@/lib/types";
+import { Avatar, ConfirmDialog, Empty, ErrorBox, Notice, PageLoader, Spinner } from "@/components/ui";
+import { PoweredBySwiggy } from "@/components/brand";
 import { useAuth } from "@/store/auth";
 import { toast } from "@/store/toast";
 import { useSquad } from "./SquadLayout";
@@ -22,10 +23,10 @@ export function BillTable({ snap, highlight, people }: { snap: BillSnapshot; hig
           <thead>
             <tr className="border-b border-line text-left text-xs uppercase tracking-wide text-muted">
               <th className="py-2 font-semibold">Member</th>
-              <th className="py-2 text-right font-semibold">Items</th>
+              <th className="py-2 text-right font-semibold">Food</th>
               <th className="py-2 text-right font-semibold">Taxes & fees</th>
               <th className="py-2 text-right font-semibold">Discount</th>
-              <th className="py-2 text-right font-semibold">Owes</th>
+              <th className="py-2 text-right font-semibold">Final amount</th>
             </tr>
           </thead>
           <tbody>
@@ -34,12 +35,7 @@ export function BillTable({ snap, highlight, people }: { snap: BillSnapshot; hig
                 <td className="py-2.5">
                   <p className="flex items-center gap-2 font-semibold">{people && <Avatar name={m.name} url={avatarOf(m.userId)} size={24} />}{m.name}</p>
                   <ul className="mt-0.5 space-y-0.5 text-xs text-muted">
-                    {m.lines.map((l, i) => (
-                      <li key={i}>
-                        {l.name}
-                        {l.shared ? ` · shared ${l.split_method === "equal" ? `1/${l.weight_total}` : l.split_method === "percentage" ? `${l.weight}%` : `${l.weight}/${l.weight_total} portions`}` : ""} — {rupees(l.amount_paise)}
-                      </li>
-                    ))}
+                    {m.lines.map((l, i) => <BillLineText key={i} l={l} />)}
                   </ul>
                 </td>
                 <td className="py-2.5 text-right">{rupees(m.items)}</td>
@@ -63,6 +59,17 @@ export function BillTable({ snap, highlight, people }: { snap: BillSnapshot; hig
         <p className="text-xs text-muted">Shares are exact to the paisa and always add up to the total. Fees and discounts are split in proportion to each member's items; rounding leftovers go to members in a fixed order.</p>
       </dl>
     </div>
+  );
+}
+
+export function BillLineText({ l }: { l: BillMemberLine }) {
+  if (!l.shared) return <li>{l.name} — {rupees(l.amount_paise)}</li>;
+  const part = l.split_method === "equal" ? `1/${l.weight_total}` : l.split_method === "percentage" ? `${l.weight}%` : `${l.weight}/${l.weight_total} portions`;
+  return (
+    <li>
+      <span className="font-medium text-brand">Shared</span> {l.name} — your share {part}: {rupees(l.amount_paise)}
+      <span className="text-muted/80"> (item total {rupees(l.line_total_paise)})</span>
+    </li>
   );
 }
 
@@ -91,15 +98,14 @@ export function SquadBillPage() {
   const b = bill.data!;
   const current = b.final || b.actual || b.approvedEstimate || b.estimate;
   if (!current || current.members.length === 0) return <Empty title="Nothing to bill yet">Add items to the squad cart first.</Empty>;
-  const label = b.final ? "Final bill" : b.actual ? "Swiggy bill (from the real cart)" : b.approvedEstimate ? "Approved estimate" : "Live estimate";
+  const label = b.final ? "Final bill" : b.actual ? "Swiggy bill (from the real cart)" : b.approvedEstimate ? "Bill" : "Live estimate";
   return (
     <div className="mx-auto max-w-3xl space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="section-title">{label}</h2>
-        <SourceBadge source={current.source} />
         {current.approvedAt && <span className="badge bg-emerald-50 text-emerald-700"><Check className="h-3 w-3" /> Approved {dateTime(current.approvedAt)}</span>}
       </div>
-      {current.note && <Notice tone={current.source === "demo" ? "demo" : "info"}>{current.note}</Notice>}
+      {current.note && <Notice tone="info">{current.note}</Notice>}
       {!b.final && !b.actual && s.restaurant.source === "swiggy" && (
         <Notice tone="info">This is an estimate from menu prices. Real taxes, fees and offers come from Swiggy when the organizer syncs the cart at checkout.</Notice>
       )}
@@ -116,14 +122,12 @@ export function SquadBillPage() {
 
 export function SquadCheckoutPage() {
   const { squad: s, isOrganizer } = useSquad();
-  if (!isOrganizer) return <Notice tone="info">Only the organizer places the order. You'll be notified when it's placed.</Notice>;
+  if (!isOrganizer) return <Notice tone="info">Only the organizer places the order, after everyone has paid their share. You'll be notified when it's placed.</Notice>;
   if (s.order && !["failed", "cancelled"].includes(s.order.status)) {
     return (
       <div className="mx-auto max-w-xl space-y-4">
-        <Notice tone={s.order.isSimulated ? "demo" : "success"}>
-          {s.order.isSimulated ? "Simulated order placed." : `Order status: ${s.order.statusText || s.order.status}`}
-        </Notice>
-        <Link to={`/orders/${s.order.id}`} className="btn-primary w-full">Open order</Link>
+        <Notice tone="success">{s.order.isSimulated ? "Order placed." : `Order status: ${s.order.statusText || s.order.status}`}</Notice>
+        <Link to={`/orders/${s.order.id}`} className="btn-primary w-full">Open order & tracking</Link>
       </div>
     );
   }
@@ -155,11 +159,44 @@ function PaymentPicker({ options, value, onChange }: { options: PaymentOptions; 
   );
 }
 
+/** Backend-enforced rule, mirrored here: no checkout until every member has paid. */
+function usePayments(squadId: number) {
+  return useQuery({ queryKey: ["squad", squadId, "payments"], queryFn: () => api<SquadPayments>(`/api/squads/${squadId}/payments`) });
+}
+
+function PaymentsGate({ squadId, step }: { squadId: number; step: number }) {
+  const q = usePayments(squadId);
+  const sum = q.data?.summary;
+  const ready = !!sum?.ready;
+  return (
+    <section className="card space-y-3 p-5">
+      <div className="flex items-center justify-between">
+        <h2 className="section-title">{step}. Collect everyone's share</h2>
+        {ready && <CheckCircle2 className="h-5 w-5 text-veg" />}
+      </div>
+      {q.isLoading && <Spinner />}
+      {sum && !sum.open && <p className="text-sm text-muted">Payments open once the bill above is approved.</p>}
+      {sum?.open && (
+        <>
+          <PaymentProgress sum={sum} />
+          {!ready && (
+            <p className="text-sm text-muted">
+              Waiting for {sum.pendingNames.join(", ")}. You can place the order once every member's payment is verified.
+            </p>
+          )}
+          <Link to={`/squads/${squadId}/payments`} className="btn-outline btn-sm">Open payments</Link>
+        </>
+      )}
+    </section>
+  );
+}
+
 function DemoCheckout() {
   const { squad: s } = useSquad();
   const qc = useQueryClient();
   const navigate = useNavigate();
   const bill = useQuery({ queryKey: ["squad", s.id, "bill"], queryFn: () => api<Bill>(`/api/squads/${s.id}/bill`) });
+  const pay = usePayments(s.id);
   const opts = useQuery({ queryKey: ["squad", s.id, "demo-options"], queryFn: () => api<PaymentOptions>(`/api/squads/${s.id}/checkout/demo/options`) });
   const [choice, setChoice] = useState("");
   const [confirming, setConfirming] = useState(false);
@@ -172,35 +209,41 @@ function DemoCheckout() {
     mutationFn: () => post<Order>(`/api/squads/${s.id}/checkout/demo/place`, { choice_key: choice, confirm: true }),
     onSuccess: (o) => {
       qc.invalidateQueries({ queryKey: ["squad", s.id] });
-      toast.success("Simulated order placed");
+      toast.success("Order placed");
       navigate(`/orders/${o.id}`);
     },
-    onError: (e) => toast.error(errorMessage(e)),
+    onError: (e) => {
+      setConfirming(false);
+      toast.error(errorMessage(e));
+      qc.invalidateQueries({ queryKey: ["squad", s.id] });
+    },
   });
   if (bill.isLoading) return <PageLoader />;
   if (bill.error) return <ErrorBox error={bill.error} />;
   const b = bill.data!;
   const approved = b.approvedEstimate;
+  const ready = !!pay.data?.summary.ready;
   return (
     <div className="mx-auto max-w-3xl space-y-4">
-      <Notice tone="demo">Demo checkout: this simulates an order. No food is ordered and no money moves.</Notice>
       <section className="card space-y-4 p-5">
-        <div className="flex items-center justify-between"><h2 className="section-title">1. Review the bill</h2>{approved && <CheckCircle2 className="h-5 w-5 text-veg" />}</div>
+        <div className="flex items-center justify-between"><h2 className="section-title">1. Final bill</h2>{approved && <CheckCircle2 className="h-5 w-5 text-veg" />}</div>
         {b.estimate && <BillTable snap={approved || b.estimate} people={s.members} />}
         {!approved && (
           <button className="btn-primary w-full" disabled={approve.isPending} onClick={() => approve.mutate()}>
-            {approve.isPending && <Spinner className="h-4 w-4 text-white" />} I've reviewed this — approve the split
+            {approve.isPending && <Spinner className="h-4 w-4 text-white" />} Approve the split and ask members to pay
           </button>
         )}
       </section>
-      <section className={cx("card space-y-4 p-5", !approved && "pointer-events-none opacity-50")}>
-        <h2 className="section-title">2. Payment (simulated)</h2>
+      {approved && <PaymentsGate squadId={s.id} step={2} />}
+      <section className={cx("card space-y-4 p-5", (!approved || !ready) && "pointer-events-none opacity-50")} aria-disabled={!ready}>
+        <h2 className="section-title">3. Place the order</h2>
         {opts.data && <PaymentPicker options={opts.data} value={choice} onChange={setChoice} />}
-        <button className="btn-primary w-full" disabled={!choice || !approved} onClick={() => setConfirming(true)}>Place simulated order · {approved ? rupees(approved.total) : ""}</button>
+        <button className="btn-primary w-full" disabled={!choice || !approved || !ready} onClick={() => setConfirming(true)}>Place order · {approved ? rupees(approved.total) : ""}</button>
+        <p className="text-xs text-muted">Sample restaurant: the order is recorded in CamPal and nothing is charged.</p>
       </section>
-      <ConfirmDialog open={confirming} title="Place the simulated order?" confirmLabel="Place simulated order" busy={place.isPending} onClose={() => setConfirming(false)} onConfirm={() => place.mutate()}>
+      <ConfirmDialog open={confirming} title="Place the order?" confirmLabel="Place order" busy={place.isPending} onClose={() => setConfirming(false)} onConfirm={() => place.mutate()}>
         <p>{s.restaurant.name} · {approved ? rupees(approved.total) : ""} · {opts.data?.options.find((o) => o.key === choice)?.label}</p>
-        <p className="text-muted">Members will see what they owe you. This is a demo: nothing is really ordered or charged.</p>
+        <p className="text-muted">Everyone has paid their share. Members are notified as soon as it's placed.</p>
       </ConfirmDialog>
     </div>
   );
@@ -286,6 +329,8 @@ function SwiggyCheckout() {
     },
   });
 
+  const payments = usePayments(s.id);
+  const payReady = !!payments.data?.summary.ready;
   const cap = (sync?.capRupees ?? 1000) * 100;
   const overCap = !!actual && actual.total > cap;
   const blocking = sync?.blocking || [];
@@ -293,8 +338,10 @@ function SwiggyCheckout() {
   return (
     <div className="mx-auto max-w-3xl space-y-4">
       <Notice tone="info">
-        You're placing <b>one real Swiggy order</b> from your own Swiggy account, delivered to {s.swiggyAddressLabel || "the squad's address"}. Members repay you outside the app.
+        You're placing <b>one real Swiggy order</b> from your own Swiggy account, delivered to {s.swiggyAddressLabel || "the squad's address"}.
+        Members pay you their share first; your Swiggy payment is the only payment to the restaurant, so nobody pays twice.
       </Notice>
+      <PoweredBySwiggy />
       {unknown && (
         <Notice tone="warn">
           <p className="font-semibold">{unknown}</p>
@@ -358,20 +405,23 @@ function SwiggyCheckout() {
           )}
           {!actual.approvedAt && actual.snapshotId && (
             <button className="btn-primary w-full" disabled={approve.isPending || overCap} onClick={() => approve.mutate(actual.snapshotId!)}>
-              Approve this split ({rupees(actual.total)})
+              Approve this split and ask members to pay ({rupees(actual.total)})
             </button>
           )}
         </section>
       )}
 
+      {actual?.approvedAt && !overCap && <PaymentsGate squadId={s.id} step={3} />}
+
       {actual?.approvedAt && !overCap && (
-        <section className="card space-y-4 p-5">
-          <h2 className="section-title">3. Pay & place the order</h2>
+        <section className={cx("card space-y-4 p-5", !payReady && "pointer-events-none opacity-50")} aria-disabled={!payReady}>
+          <h2 className="section-title">4. Pay Swiggy & place the order</h2>
+          <p className="text-sm text-muted">CamPal reads your Swiggy cart again before placing. If Swiggy's total changed, sync again: members only pay any difference.</p>
           {payOpts.isLoading && <Spinner />}
           {payOpts.error && <ErrorBox error={payOpts.error} onRetry={() => payOpts.refetch()} />}
           {payOpts.data && <PaymentPicker options={payOpts.data} value={choice} onChange={setChoice} />}
           <label className="block"><span className="label">Note to restaurant (optional)</span><input className="input" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} /></label>
-          <button className="btn-primary w-full" disabled={!choice} onClick={() => setConfirming(true)}>Place Swiggy order · {rupees(actual.total)}</button>
+          <button className="btn-primary w-full" disabled={!choice || !payReady} onClick={() => setConfirming(true)}>Place Swiggy order · {rupees(actual.total)}</button>
         </section>
       )}
 
@@ -381,7 +431,7 @@ function SwiggyCheckout() {
           <ul className="list-disc pl-5 text-muted">{replaceAsk.currentCart.items.map((i) => <li key={i.menuItemId}>{i.quantity}× {i.name}</li>)}</ul>
         )}
       </ConfirmDialog>
-      <ConfirmDialog open={confirming} title="Place this real Swiggy order?" confirmLabel="Place order" busy={place.isPending} onClose={() => !place.isPending && setConfirming(false)} onConfirm={() => place.mutate()}>
+      <ConfirmDialog open={confirming && payReady} title="Place this real Swiggy order?" confirmLabel="Place order" busy={place.isPending} onClose={() => !place.isPending && setConfirming(false)} onConfirm={() => place.mutate()}>
         <p><b>{s.restaurant.name}</b> · {rupees(actual?.total)} · {payOpts.data?.options.find((o) => o.key === choice)?.label}</p>
         <p>Delivering to {s.swiggyAddressLabel}. This places a real order on your Swiggy account{payOpts.data?.options.find((o) => o.key === choice)?.kind?.startsWith("upi") ? "; you'll complete the UPI payment next" : ""}.</p>
         <p className="text-muted">The order is sent once. If the connection drops, CamPal will not resend it.</p>
@@ -390,7 +440,167 @@ function SwiggyCheckout() {
   );
 }
 
-// ------------------------------------------------------------ settlement
+// -------------------------------------------------------------- payments
+
+const PAY_LABEL: Record<ContributionStatus, string> = {
+  organizer: "Organizer",
+  pending: "Pending",
+  initiated: "Payment initiated",
+  paid: "Payment successful",
+  failed: "Payment failed",
+  expired: "Payment expired",
+};
+const PAY_TONE: Record<ContributionStatus, string> = {
+  organizer: "bg-cp-light text-muted",
+  pending: "bg-cp-peach/60 text-ink",
+  initiated: "bg-amber-50 text-amber-800",
+  paid: "bg-emerald-50 text-emerald-700",
+  failed: "bg-red-50 text-red-700",
+  expired: "bg-slate-100 text-slate-600",
+};
+
+function PayStatus({ status }: { status: ContributionStatus }) {
+  return <span key={status} className={cx("badge cp-pop whitespace-nowrap", PAY_TONE[status])}>{PAY_LABEL[status]}</span>;
+}
+
+function PaymentProgress({ sum }: { sum: SquadPayments["summary"] }) {
+  const pct = sum.memberCount ? Math.round((sum.paidCount / sum.memberCount) * 100) : 0;
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <p className="font-display text-2xl font-extrabold text-ink">{sum.paidCount} / {sum.memberCount} <span className="text-base font-semibold text-muted">members paid</span></p>
+        <p className="text-sm text-muted">Collected <b className="text-ink">{rupees(sum.collected)}</b> · Remaining <b className="text-ink">{rupees(sum.remaining)}</b></p>
+      </div>
+      <div className="h-2.5 overflow-hidden rounded-full bg-cp-light" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+        <div className={cx("h-full rounded-full transition-[width] duration-500 ease-out", sum.ready ? "bg-veg" : "bg-brand")} style={{ width: `${pct}%` }} />
+      </div>
+    </div>
+  );
+}
+
+export function SquadPaymentsPage() {
+  const { squad: s } = useSquad();
+  const me = useAuth((st) => st.user);
+  const qc = useQueryClient();
+  const [ref, setRef] = useState("");
+  const q = usePayments(s.id);
+  const act = useMutation({
+    mutationFn: ({ path, body }: { path: string; body?: unknown }) => post<SquadPayments>(`/api/squads/${s.id}/payments/${path}`, body ?? {}),
+    onSuccess: (d) => {
+      qc.setQueryData(["squad", s.id, "payments"], d);
+      qc.invalidateQueries({ queryKey: ["squad", s.id] });
+      setRef("");
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  if (q.isLoading) return <PageLoader />;
+  if (q.error) return <ErrorBox error={q.error} onRetry={() => q.refetch()} />;
+  const d = q.data!;
+  const after = ["ordering", "ordered", "completed"].includes(s.status);
+  if (d.members.length === 0) {
+    if (after) return <LegacySettlement />;
+    if (s.status === "open") return <Notice tone="info">Payments open when the organizer locks the cart. Then everyone pays their exact share before the order is placed.</Notice>;
+    if (s.status === "cancelled") return <Notice tone="info">This order was cancelled. Nobody needs to pay.</Notice>;
+    return <Notice tone="info">The cart is locked. {s.restaurant.source === "swiggy" ? "The organizer is fetching Swiggy's final bill;" : "The organizer is finalising the bill;"} you'll be asked to pay your share next.</Notice>;
+  }
+  const mine = d.members.find((m) => m.userId === me?.id);
+  const collecting = s.status === "locked";
+  return (
+    <div className="mx-auto max-w-4xl space-y-4">
+      {collecting && d.isOrganizer ? (
+        <Notice tone="info">
+          Members pay you their share directly (UPI or cash). Confirm each payment once it reaches you. You can place the order as soon as everyone is marked paid.
+        </Notice>
+      ) : collecting ? (
+        <Notice tone="info">
+          Pay <b>{d.organizer.name}</b> your share directly (UPI or cash){d.organizer.phone ? ` · ${d.organizer.phone}` : ""}. It counts once {d.organizer.name} confirms receiving it.
+          The order is placed only after every member has paid, and {d.organizer.name}'s Swiggy payment is the only payment to the restaurant.
+        </Notice>
+      ) : (
+        <Notice tone="success">Everyone paid before the order was placed. These are the payment receipts for this order.</Notice>
+      )}
+      <section className="card space-y-3 p-5">
+        <h2 className="section-title">{collecting ? "Payment progress" : "Payment receipts"}</h2>
+        <PaymentProgress sum={d.summary} />
+      </section>
+
+      {mine && mine.status !== "organizer" && collecting && <MyShare row={mine} organizer={d.organizer.name} refValue={ref} setRef={setRef} busy={act.isPending} onReport={() => act.mutate({ path: "me/report", body: { reference: ref || null } })} />}
+
+      <section className="card p-5">
+        <h2 className="section-title mb-3">Everyone's share</h2>
+        <ul className="space-y-3">
+          {d.members.map((m) => (
+            <li key={m.userId} className={cx("rounded-2xl border border-line p-4", m.userId === me?.id && "border-brand-100 bg-brand-50/40")}>
+              <div className="flex flex-wrap items-center gap-2">
+                <Avatar name={m.name} url={m.avatarUrl} size={28} />
+                <p className="min-w-0 flex-1 font-semibold">{m.name}{m.userId === me?.id ? " (you)" : ""}</p>
+                <PayStatus status={m.status} />
+              </div>
+              <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-4">
+                <div><dt className="text-xs text-muted">Food</dt><dd>{rupees(m.items)}</dd></div>
+                <div><dt className="text-xs text-muted">Taxes & fees</dt><dd>{rupees(m.charges)}</dd></div>
+                <div><dt className="text-xs text-muted">Discount</dt><dd className="text-veg">{m.discount ? `−${rupees(m.discount)}` : "—"}</dd></div>
+                <div><dt className="text-xs text-muted">Final amount</dt><dd className="font-bold">{rupees(m.amountDue)}</dd></div>
+              </dl>
+              <ul className="mt-2 space-y-0.5 text-xs text-muted">{m.lines.map((l, i) => <BillLineText key={i} l={l} />)}</ul>
+              {m.amountPaid > 0 && m.status !== "paid" && m.status !== "organizer" && <p className="mt-2 text-xs text-muted">Paid {rupees(m.amountPaid)} · {rupees(m.balance)} to go</p>}
+              {m.refundDue > 0 && <p className="mt-2 text-xs font-semibold text-veg">{d.organizer.name} owes {rupees(m.refundDue)} back</p>}
+              {m.transactions.length > 0 && (
+                <ul className="mt-2 space-y-0.5 text-[11px] text-muted">
+                  {m.transactions.slice(0, 3).map((t) => (
+                    <li key={t.id}>{rupees(t.amount)} · {TXN_LABEL[t.status]}{t.reference ? ` · “${t.reference}”` : ""} · {dateTime(t.resolvedAt || t.createdAt)}</li>
+                  ))}
+                </ul>
+              )}
+              {d.isOrganizer && collecting && m.status !== "organizer" && m.status !== "paid" && (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {m.status === "initiated" ? (
+                    <>
+                      <button className="btn-primary btn-sm" disabled={act.isPending} onClick={() => act.mutate({ path: `${m.userId}/verify`, body: { received: true } })}>Received {rupees(m.balance)}</button>
+                      <button className="btn-outline btn-sm" disabled={act.isPending} onClick={() => act.mutate({ path: `${m.userId}/verify`, body: { received: false } })}>Not received</button>
+                    </>
+                  ) : (
+                    <button className="btn-outline btn-sm" disabled={act.isPending} onClick={() => act.mutate({ path: `${m.userId}/verify`, body: { received: true } })}>Mark {rupees(m.balance)} received</button>
+                  )}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+        <p className="mt-3 text-xs text-muted">Shared items appear once in the order and each participant pays only their share. Manual payments are recorded by members and verified by the organizer; CamPal doesn't move money.</p>
+      </section>
+    </div>
+  );
+}
+
+const TXN_LABEL = { initiated: "reported, awaiting verification", verified: "verified by organizer", rejected: "not received", expired: "expired" } as const;
+
+function MyShare({ row, organizer, refValue, setRef, busy, onReport }: { row: ContributionRow; organizer: string; refValue: string; setRef: (v: string) => void; busy: boolean; onReport: () => void }) {
+  return (
+    <section className="card space-y-3 border-brand-100 p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="section-title">Your share: {rupees(row.amountDue)}</h2>
+        <PayStatus status={row.status} />
+      </div>
+      <p className="text-sm text-muted">Food {rupees(row.items)} · taxes & fees {rupees(row.charges)}{row.discount ? ` · discount −${rupees(row.discount)}` : ""}</p>
+      {["pending", "failed", "expired"].includes(row.status) && row.balance > 0 && (
+        <>
+          {row.status === "failed" && <Notice tone="warn">{organizer} didn't receive your last payment. Check it, then report it again.</Notice>}
+          {row.status === "expired" && <Notice tone="warn">Your earlier report is no longer valid (the bill changed or it wasn't verified in time). Please report your payment again.</Notice>}
+          {row.amountPaid > 0 && <p className="text-sm">You've paid {rupees(row.amountPaid)}. The bill changed, so {rupees(row.balance)} more is due.</p>}
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <input className="input" maxLength={120} placeholder="UPI reference or note (optional)" value={refValue} onChange={(e) => setRef(e.target.value)} />
+            <button className="btn-primary shrink-0" disabled={busy} onClick={onReport}>{busy && <Spinner className="h-4 w-4 text-white" />} I've paid {rupees(row.balance)} to {organizer}</button>
+          </div>
+        </>
+      )}
+      {row.status === "initiated" && <p className="flex items-center gap-2 text-sm text-amber-700"><Clock className="h-4 w-4" /> Waiting for {organizer} to confirm they received it.</p>}
+      {row.status === "paid" && <p className="cp-pop flex items-center gap-2 text-sm font-semibold text-veg"><CheckCircle2 className="h-4 w-4" /> You're all set. Thanks!</p>}
+    </section>
+  );
+}
+
+// ------------------------------------- settlement (orders placed before pay-first)
 
 const SETTLE_LABEL: Record<string, string> = {
   organizer_self: "Organizer's own share",
@@ -399,7 +609,7 @@ const SETTLE_LABEL: Record<string, string> = {
   confirmed: "Confirmed received",
 };
 
-export function SquadSettlementPage() {
+function LegacySettlement() {
   const { squad: s } = useSquad();
   const me = useAuth((st) => st.user);
   const qc = useQueryClient();
@@ -420,10 +630,7 @@ export function SquadSettlementPage() {
   const mine = d.items.find((i) => i.userId === me?.id);
   return (
     <div className="mx-auto max-w-2xl space-y-4">
-      <Notice tone={d.simulatedOrder ? "demo" : "info"}>
-        {d.notice}
-        {d.simulatedOrder && <span className="block font-semibold">This squad's order was simulated — these are practice settlements, not real debts.</span>}
-      </Notice>
+      <Notice tone="info">This order was placed before CamPal collected shares up front, so members settle with the organizer here. {d.notice}</Notice>
       <div className="grid grid-cols-3 gap-3">
         <Stat label="Order total" value={rupees(d.total)} />
         <Stat label="Settled" value={rupees(d.collected)} tone="text-veg" />
@@ -460,7 +667,6 @@ export function SquadSettlementPage() {
               {d.isOrganizer && i.status === "confirmed" && (
                 <button className="btn-ghost btn-sm" disabled={act.isPending} onClick={() => act.mutate({ path: `${i.userId}/reopen` })}>Reopen</button>
               )}
-              {d.simulatedOrder && <SimulatedBadge />}
             </li>
           ))}
         </ul>

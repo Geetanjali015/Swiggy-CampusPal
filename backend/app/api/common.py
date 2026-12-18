@@ -15,13 +15,22 @@ from app.services import catalog
 
 DEMO_PAYMENT_OPTIONS = {
     "options": [
-        {"key": "demo_upi", "kind": "demo", "label": "UPI (simulated)", "enabled": True, "args": {}},
-        {"key": "demo_cod", "kind": "demo", "label": "Cash on delivery (simulated)", "enabled": True, "args": {}},
+        {"key": "demo_upi", "kind": "demo", "label": "UPI", "enabled": True, "args": {}},
+        {"key": "demo_cod", "kind": "demo", "label": "Cash on delivery", "enabled": True, "args": {}},
     ],
     "otherMethods": [],
     "simulated": True,
-    "notice": "Demo mode: no money moves and no real order is placed.",
+    "notice": "Sample restaurant: a practice order is recorded in CamPal and nothing is charged.",
 }
+
+
+def require_demo_catalogue() -> None:
+    """Sample restaurants exist for development and demos only. Production
+    (DEMO_CATALOGUE_ENABLED=false) serves live Swiggy data exclusively."""
+    from app.core.config import get_settings
+
+    if not get_settings().demo_catalogue_enabled:
+        raise HTTPException(404, "Sample restaurants aren't available. Connect Swiggy to order.")
 
 
 async def resolve_item(

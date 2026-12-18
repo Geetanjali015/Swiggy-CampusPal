@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, CheckCircle2, FlaskConical, Info, Loader2, X, Zap } from "lucide-react";
+import { AlertTriangle, CheckCircle2, FlaskConical, Info, Loader2, X } from "lucide-react";
 import { ApiError, errorMessage } from "@/lib/api";
 import { countdown, cx, initials } from "@/lib/format";
 import { useToasts } from "@/store/toast";
@@ -66,22 +66,18 @@ export function Avatar({ name, url, size = 32 }: { name: string; url?: string | 
 }
 
 export function SourceBadge({ source, className = "" }: { source: Source | null | undefined; className?: string }) {
-  if (source === "swiggy")
-    return (
-      <span className={cx("badge bg-brand-50 text-brand-dark", className)} title="Live data from Swiggy via the official MCP server">
-        <Zap className="h-3 w-3" /> Swiggy live
-      </span>
-    );
+  // Only Swiggy data is labelled; CamPal's own sample catalogue exists in development only.
+  if (source !== "swiggy") return null;
   return (
-    <span className={cx("badge bg-violet-50 text-violet-700", className)} title="Fictional demo data — not from Swiggy">
-      <FlaskConical className="h-3 w-3" /> Demo data
+    <span className={cx("badge gap-1 bg-cp-white/95 text-cp-ink ring-1 ring-cp-border", className)} title="From Swiggy via the official Swiggy Food integration">
+      <img src="/images/swiggylogo.png" alt="" className="h-3.5 w-3.5 object-contain" /> Swiggy
     </span>
   );
 }
 
 export function SimulatedBadge() {
   return (
-    <span className="badge bg-amber-50 text-amber-800" title="No real order or payment was made">
+    <span className="badge bg-cp-peach/50 text-cp-ink" title="No real order or payment was made">
       <FlaskConical className="h-3 w-3" /> Simulated
     </span>
   );
@@ -102,7 +98,7 @@ export function Notice({ tone = "info", children, className = "" }: { tone?: "in
     info: "border-sky-200 bg-sky-50 text-sky-900",
     warn: "border-amber-200 bg-amber-50 text-amber-900",
     success: "border-emerald-200 bg-emerald-50 text-emerald-900",
-    demo: "border-violet-200 bg-violet-50 text-violet-900",
+    demo: "border-cp-peach bg-cp-peach/25 text-cp-ink",
   } as const;
   const Icon = tone === "warn" ? AlertTriangle : tone === "success" ? CheckCircle2 : tone === "demo" ? FlaskConical : Info;
   return (

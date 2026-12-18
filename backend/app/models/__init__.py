@@ -1,6 +1,6 @@
 """SQLAlchemy models. Money is always stored as integer paise."""
 
-from app.models.billing import BillSnapshot, MemberAllocation, Settlement
+from app.models.billing import BillSnapshot, MemberAllocation, MemberContribution, PaymentTransaction, Settlement
 from app.models.campus import Campus, OrderWindow, PickupLocation
 from app.models.catalog import MenuCategory, MenuItem, Restaurant
 from app.models.orders import Order, PersonalCart, PersonalCartItem
@@ -11,6 +11,7 @@ from app.models.squad import (
     SharedItemRoom,
     Squad,
     SquadCartItem,
+    SquadGroup,
     SquadMember,
 )
 from app.models.swiggy import OAuthState, SwiggyConnection, SwiggyOAuthClient
@@ -22,6 +23,7 @@ __all__ = [
     "Campus",
     "Invitation",
     "MemberAllocation",
+    "MemberContribution",
     "MenuCategory",
     "MenuItem",
     "Notification",
@@ -29,6 +31,7 @@ __all__ = [
     "Order",
     "OrderWindow",
     "PasswordResetToken",
+    "PaymentTransaction",
     "PersonalCart",
     "PersonalCartItem",
     "PickupLocation",
@@ -38,6 +41,7 @@ __all__ = [
     "SharedItemRoom",
     "Squad",
     "SquadCartItem",
+    "SquadGroup",
     "SquadMember",
     "SquadMessage",
     "SwiggyConnection",

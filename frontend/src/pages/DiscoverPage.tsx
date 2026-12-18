@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, FlaskConical, Search, SlidersHorizontal, X } from "lucide-react";
+import { ChevronRight, Search, SlidersHorizontal, X } from "lucide-react";
 import { api } from "@/lib/api";
 import { rupees } from "@/lib/format";
 import type { MenuItem, Restaurant, Source, SwiggyStatus } from "@/lib/types";
 import { Empty, ErrorBox, Modal, Notice, PageLoader, SourceBadge, Tabs, VegMark } from "@/components/ui";
+import { PoweredBySwiggy } from "@/components/brand";
+import { getAuthConfig } from "@/lib/authProvider";
 import { RestaurantCard } from "@/components/menu";
 import { FOOD_CATEGORIES, FoodCategoryRail, Pill, SelectPill, findCategory } from "@/components/discovery";
 
@@ -77,7 +79,9 @@ function useDebounced<T>(v: T, ms = 300): T {
 export default function DiscoverPage() {
   const [params, setParams] = useSearchParams();
   const [q, setQ] = useState(params.get("q") || "");
-  const source = (params.get("source") as Source) || "demo";
+  const cfg = useQuery({ queryKey: ["auth-config"], queryFn: getAuthConfig, staleTime: Infinity });
+  const samples = cfg.data?.demoCatalogue !== false;
+  const source = (params.get("source") as Source) || (samples ? "demo" : "swiggy");
   const mode = (params.get("mode") as "restaurants" | "dishes") || "restaurants";
   const category = findCategory(params.get("category"));
   const debounced = useDebounced(q.trim());
@@ -175,17 +179,15 @@ export default function DiscoverPage() {
               </button>
             )}
           </div>
-          <Tabs
-            value={source}
-            onChange={(v) => setParam("source", v === "demo" ? "" : v)}
-            items={[{ value: "demo", label: "Demo restaurants" }, { value: "swiggy", label: "Swiggy (live)" }]}
-          />
+          {samples && (
+            <Tabs
+              value={source}
+              onChange={(v) => setParam("source", v === "demo" ? "" : v)}
+              items={[{ value: "demo", label: "CamPal restaurants" }, { value: "swiggy", label: "Swiggy" }]}
+            />
+          )}
         </div>
-        {source === "demo" && (
-          <p className="inline-flex items-center gap-1.5 text-[13px] text-cp-muted">
-            <FlaskConical className="h-3.5 w-3.5 text-violet-600" /> Demo data: these restaurants are fictional samples and demo orders are simulated.
-          </p>
-        )}
+        {source === "swiggy" && <PoweredBySwiggy />}
       </div>
 
       {showRail && <FoodCategoryRail linkFor={(c) => categoryLink(c.key)} />}

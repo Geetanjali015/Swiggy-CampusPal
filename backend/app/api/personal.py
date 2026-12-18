@@ -7,11 +7,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from app.api.common import DEMO_PAYMENT_OPTIONS, price_or_422, resolve_item, start_order
+from app.api.common import DEMO_PAYMENT_OPTIONS, price_or_422, resolve_item, start_order, require_demo_catalogue
 from app.api.deps import get_current_user
 from app.api.swiggy_common import address_for, swiggy_tools
 from app.db.session import get_db
 from app.integrations.swiggy_mcp import cart_service, payment_service, tracking_service
+from app.services.events import notify_tracking_update
 from app.integrations.swiggy_mcp.exceptions import SwiggyError
 from app.models import Order, PersonalCart, PersonalCartItem, Squad, SquadMember, User
 from app.schemas import order_dict
@@ -46,7 +47,7 @@ def _cart_dict(cart: PersonalCart) -> dict:
         ch = estimate_demo_charges(item_total, len(cart.items))
         out["estimate"] = {"simulated": True, "tax": ch.tax, "packaging": ch.packaging, "delivery": ch.delivery,
                            "platformFee": ch.platform_fee, "total": item_total + ch.total_charges,
-                           "note": "Demo estimate: sample taxes and fees"}
+                           "note": "Taxes and fees use CamPal's standard schedule for this restaurant."}
     return out
 
 
@@ -73,6 +74,8 @@ async def add_item(body: AddIn, user: User = Depends(get_current_user), db: Sess
     if cart.items and (cart.source != body.source or cart.restaurant_ref != body.restaurant_id) and not body.replace_cart:
         raise HTTPException(409, f"Your cart has items from {cart.restaurant_name}. Replace them?")
     tools, addr = None, None
+    if body.source == "demo":
+        require_demo_catalogue()
     if body.source == "swiggy":
         tools = swiggy_tools(db, user)
         addr = address_for(db, user, body.address_id)
@@ -148,7 +151,7 @@ def demo_place(body: DemoCheckoutIn, user: User = Depends(get_current_user), db:
     summary = _cart_dict(cart)
     order = start_order(db, user, source="demo", restaurant_ref=cart.restaurant_ref, restaurant_name=cart.restaurant_name,
                         squad_id=None, simulated=True, commit=False)
-    order.status, order.status_text = "placed", "Simulated order placed (demo mode)"
+    order.status, order.status_text = "placed", "Practice order placed (sample restaurant, not sent to Swiggy)"
     order.payment_method, order.payment_method_label, order.payment_status = body.choice_key, choice["label"], "simulated"
     order.total_paise = summary["estimate"]["total"]
     order.items_snapshot = summary["items"]
@@ -293,9 +296,10 @@ async def refresh_tracking(order_id: int, user: User = Depends(get_current_user)
         return order_dict(o)  # respect Swiggy's 10 s minimum cadence
     owner = db.get(User, o.user_id)  # squad members see tracking via the organizer's session
     await tracking_service.refresh_tracking(swiggy_tools(db, owner), o)
+    squad = db.get(Squad, o.squad_id) if o.squad_id else None
+    notify_tracking_update(db, o, squad.name if squad else o.restaurant_name)
     db.commit()
     if o.squad_id:
-        squad = db.get(Squad, o.squad_id)
         if o.status == "delivered" and squad.status == "ordered":
             from app.api.squads import _after_order_update
 

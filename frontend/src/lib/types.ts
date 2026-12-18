@@ -146,9 +146,22 @@ export interface Invite {
 
 export type SquadStatus = "open" | "locked" | "ordering" | "ordered" | "completed" | "cancelled";
 
+export interface PaymentSummary {
+  open: boolean;
+  billId: number | null;
+  paidCount: number;
+  memberCount: number;
+  ready: boolean;
+  collected: number;
+  remaining: number;
+  pendingNames: string[];
+}
+
 export interface Squad {
   id: number;
   name: string;
+  group: { id: number | null; name: string; archived: boolean; orderNumber: number; orderCount: number };
+  payments: PaymentSummary | null;
   status: SquadStatus;
   isPrivate: boolean;
   campus: { id: number; name: string } | null;
@@ -188,7 +201,12 @@ export interface CartItem {
   customizations: Selection | null;
   note: string | null;
   isMine: boolean;
-  shared: { roomId: number; participants: string[]; splitMethod: string } | null;
+  shared: {
+    roomId: number;
+    participants: string[];
+    splitMethod: string;
+    shares: { userId: number; name: string; avatarUrl: string | null; amount: number | null }[];
+  } | null;
   createdAt: string;
 }
 
@@ -273,6 +291,10 @@ export interface Participant {
 export interface SharedRoom {
   id: number;
   status: "open" | "agreed" | "added" | "cancelled";
+  confirmedCount: number;
+  requiredCount: number;
+  confirmationStatus: "awaiting" | "partial" | "everyone_confirmed" | "cancelled";
+  sourceCartItemId: number | null;
   item: MenuItem;
   itemName: string;
   quantity: number;
@@ -455,4 +477,57 @@ export interface SwiggyCart {
   coupon: { code: string | null; discount: number; applied: boolean };
   statusMessage: string | null;
   [k: string]: unknown;
+}
+
+export type ContributionStatus = "organizer" | "pending" | "initiated" | "paid" | "failed" | "expired";
+
+export interface PaymentTxn {
+  id: number;
+  amount: number;
+  status: "initiated" | "verified" | "rejected" | "expired";
+  reference: string | null;
+  method: string;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+export interface ContributionRow {
+  userId: number;
+  name: string;
+  avatarUrl: string | null;
+  items: number;
+  charges: number;
+  discount: number;
+  lines: BillMemberLine[];
+  amountDue: number;
+  amountPaid: number;
+  balance: number;
+  refundDue: number;
+  status: ContributionStatus;
+  transactions: PaymentTxn[];
+}
+
+export interface SquadPayments {
+  squadStatus: SquadStatus;
+  method: "manual";
+  organizer: { id: number; name: string; phone: string | null };
+  summary: PaymentSummary;
+  total: number | null;
+  members: ContributionRow[];
+  isOrganizer: boolean;
+}
+
+export interface SquadHistory {
+  group: { id: number | null; name: string };
+  orders: {
+    id: number;
+    orderNumber: number | null;
+    restaurant: { name: string; imageUrl: string | null; source: Source };
+    status: SquadStatus;
+    createdAt: string;
+    total: number | null;
+    itemCount: number;
+    orderId: number | null;
+    isCurrent: boolean;
+  }[];
 }

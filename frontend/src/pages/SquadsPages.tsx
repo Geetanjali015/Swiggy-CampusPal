@@ -12,16 +12,17 @@ import { useCampuses, useMe } from "@/lib/useMe";
 import type { Restaurant, Source, Squad, SwiggyStatus } from "@/lib/types";
 import { Countdown, Empty, ErrorBox, Field, Notice, PageLoader, SourceBadge, Spinner, StatusPill, Tabs } from "@/components/ui";
 import { useAuth } from "@/store/auth";
+import { getAuthConfig } from "@/lib/authProvider";
 import { toast } from "@/store/toast";
 
 // ------------------------------------------------------------------ list
 
 export function SquadsPage() {
   const [tab, setTab] = useState<"active" | "past">("active");
+  // One card per squad (its latest order). Archived squads and finished orders live under Past.
   const squads = useQuery({ queryKey: ["squads"], queryFn: () => api<Squad[]>("/api/squads") });
-  const list = (squads.data || []).filter((s) =>
-    tab === "active" ? ["open", "locked", "ordering", "ordered"].includes(s.status) : ["completed", "cancelled"].includes(s.status),
-  );
+  const isActive = (s: Squad) => !s.group.archived && ["open", "locked", "ordering", "ordered"].includes(s.status);
+  const list = (squads.data || []).filter((s) => (tab === "active" ? isActive(s) : !isActive(s)));
   return (
     <div className="cp-squad space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -55,8 +56,9 @@ export function SquadCard({ s }: { s: Squad }) {
           <p className="truncate font-bold">{s.name}</p>
           <StatusPill status={s.status} />
           {s.myRole === "organizer" && <span className="badge bg-brand-50 text-brand">Organizer</span>}
+          {s.group.archived && <span className="badge bg-cp-light text-muted">Archived</span>}
         </div>
-        <p className="flex items-center gap-2 truncate text-sm text-muted">{s.restaurant.name} <SourceBadge source={s.restaurant.source} /></p>
+        <p className="truncate text-sm text-muted">{s.restaurant.name}{s.group.orderCount > 1 ? ` · order ${s.group.orderNumber} of ${s.group.orderCount}` : ""}</p>
         <p className="text-sm text-muted">{s.memberCount} members · {s.itemCount} items · {rupees(s.cartTotal)}</p>
         {s.status === "open" && <Countdown to={s.orderDeadline} label="Order deadline" />}
       </div>
@@ -92,6 +94,11 @@ export function CreateSquadPage() {
   const me = useMe();
   const campuses = useCampuses();
   const source = (params.get("source") as Source) || "demo";
+  // A new order for an existing squad: ?group=, or remembered while the organizer picks a Swiggy restaurant.
+  const groupId = Number(params.get("group") || (source === "swiggy" ? sessionStorage.getItem("campal.nextGroup") : 0) || 0) || null;
+  const cfg = useQuery({ queryKey: ["auth-config"], queryFn: getAuthConfig, staleTime: Infinity });
+  const allSquads = useQuery({ queryKey: ["squads"], queryFn: () => api<Squad[]>("/api/squads"), enabled: !!groupId });
+  const group = groupId ? allSquads.data?.find((x) => x.group.id === groupId) ?? null : null;
   const preName = params.get("name");
   const preImage = params.get("image");
   const swiggy = useQuery({ queryKey: ["swiggy-status"], queryFn: () => api<SwiggyStatus>("/api/swiggy/status"), enabled: source === "swiggy" });
@@ -101,6 +108,10 @@ export function CreateSquadPage() {
     queryFn: () => api<{ restaurants: Restaurant[] }>("/api/restaurants", { query: { source: "demo" } }),
   });
 
+  useEffect(() => {
+    if (groupId) sessionStorage.setItem("campal.nextGroup", String(groupId));
+    else sessionStorage.removeItem("campal.nextGroup");
+  }, [groupId]);
   const now = new Date();
   const { register, handleSubmit, formState, setValue, watch } = useForm<CreateForm>({
     resolver: zodResolver(createSchema),
@@ -114,6 +125,9 @@ export function CreateSquadPage() {
   });
   const campus = useMemo(() => campuses.data?.find((c) => c.id === me.data?.campusId) || null, [campuses.data, me.data]);
   const windowId = watch("orderWindowId");
+  useEffect(() => {
+    if (group) setValue("name", group.group.name);
+  }, [group, setValue]);
 
   useEffect(() => {
     // Picking a campus order window fills in sensible deadlines inside it.
@@ -147,11 +161,18 @@ export function CreateSquadPage() {
         is_private: v.isPrivate,
         swiggy_address_id: source === "swiggy" ? swiggy.data?.defaultAddress?.id : null,
         swiggy_address_label: source === "swiggy" ? swiggy.data?.defaultAddress?.label : null,
+        group_id: groupId,
       }),
     onSuccess: (s) => {
+      sessionStorage.removeItem("campal.nextGroup");
       qc.invalidateQueries({ queryKey: ["squads"] });
-      toast.success("Squad created — share the invite!");
-      navigate(`/squads/${s.id}/invite`);
+      if (groupId) {
+        toast.success(`New order started for ${s.name}. Members have been invited.`);
+        navigate(`/squads/${s.id}`);
+      } else {
+        toast.success("Squad created — share the invite!");
+        navigate(`/squads/${s.id}/invite`);
+      }
     },
     onError: (e) => toast.error(errorMessage(e)),
   });
@@ -162,16 +183,26 @@ export function CreateSquadPage() {
   return (
     <div className="cp-squad mx-auto max-w-2xl space-y-5">
       <div>
-        <h1 className="text-2xl font-extrabold tracking-tight">Start a squad order</h1>
-        <p className="text-sm text-muted">Everyone adds their own food. You lock the cart, review the bill and place one order.</p>
+        <h1 className="text-2xl font-extrabold tracking-tight">{group ? `New order for ${group.group.name}` : "Start a squad order"}</h1>
+        <p className="text-sm text-muted">
+          {group
+            ? `A fresh cart, bill and payments for the same squad. Members of the last order are invited automatically; previous orders stay in the squad's history.`
+            : "Everyone adds their own food and pays their share. Then you place one order."}
+        </p>
       </div>
-      {source === "swiggy" ? (
+      {groupId && (
+        <div className="flex flex-wrap gap-2">
+          {cfg.data?.demoCatalogue !== false && (
+            <Link to={`/squads/new?group=${groupId}`} className={cx("chip", source === "demo" && "chip-active")}>CamPal restaurants</Link>
+          )}
+          <Link to="/discover" className={cx("chip", source === "swiggy" && "chip-active")}>Pick a Swiggy restaurant</Link>
+        </div>
+      )}
+      {source === "swiggy" && (
         <Notice tone="info">
-          Live Swiggy squad at <b>{preName || "selected restaurant"}</b>. You (the organizer) place the single real order from your Swiggy account and collect shares from members outside the app.
-          Swiggy Builders Club orders are capped at ₹{swiggy.data?.orderCapRupees ?? 1000}.
+          Swiggy squad at <b>{preName || "selected restaurant"}</b>. Members pay you their share first, then you place one Swiggy order from your Swiggy account.
+          Orders through this integration are capped at ₹{swiggy.data?.orderCapRupees ?? 1000}.
         </Notice>
-      ) : (
-        <Notice tone="demo">Demo squad: fictional restaurants and a simulated checkout. No real food is ordered and no money moves.</Notice>
       )}
       {swiggyBlocked && !swiggy.isLoading && (
         <Notice tone="warn">
@@ -180,14 +211,14 @@ export function CreateSquadPage() {
       )}
 
       <form className="card space-y-4 p-5" onSubmit={handleSubmit((v) => create.mutate(v))} noValidate>
-        <Field label="Squad name" error={e.name?.message}>
-          <input className="input" placeholder="Hostel B Friday dinner" {...register("name")} />
+        <Field label="Squad name" error={e.name?.message} hint={group ? "Same squad. You can rename it from the order's Edit details while it's open." : undefined}>
+          <input className="input" placeholder="Hostel B Friday dinner" readOnly={!!group} {...register("name")} />
         </Field>
 
         {source === "demo" ? (
           <Field label="Restaurant" error={e.restaurantId?.message}>
             <select className="input" {...register("restaurantId")}>
-              <option value="">Choose a demo restaurant</option>
+              <option value="">Choose a restaurant</option>
               {demoRests.data?.restaurants.map((r) => (
                 <option key={r.id} value={r.id} disabled={r.availability !== "OPEN"}>
                   {r.name} — {r.cuisines.join(", ")}{r.availability !== "OPEN" ? " (closed)" : ""}
@@ -240,12 +271,12 @@ export function CreateSquadPage() {
             <input type="number" min={2} max={50} className="input" placeholder="No limit" {...register("memberLimit")} />
           </Field>
           <label className="flex items-center gap-3 rounded-xl border border-line px-3 py-2.5 sm:mt-6">
-            <input type="checkbox" className="h-4 w-4 accent-[#fc8019]" {...register("isPrivate")} />
+            <input type="checkbox" className="h-4 w-4 accent-[#fd5201]" {...register("isPrivate")} />
             <span className="text-sm"><b>Private</b> — only people with the invite can see or join</span>
           </label>
         </div>
         <button className="btn-primary w-full" disabled={create.isPending || swiggyBlocked}>
-          {create.isPending && <Spinner className="h-4 w-4 text-white" />} Create squad & get invite
+          {create.isPending && <Spinner className="h-4 w-4 text-white" />} {group ? "Start new squad order" : "Create squad & get invite"}
         </button>
       </form>
     </div>

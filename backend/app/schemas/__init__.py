@@ -60,7 +60,7 @@ def demo_tracking(o: Order) -> dict:
     reached = [s for s in DEMO_STAGES if elapsed >= s[0]]
     return {
         "simulated": True,
-        "label": "Simulated tracking (demo mode) — no real delivery",
+        "label": "Sample restaurant: progress is shown for practice. No real delivery.",
         "stages": [{"key": k, "title": t, "done": elapsed >= sec} for sec, k, t in DEMO_STAGES],
         "current": reached[-1][1],
         "currentTitle": reached[-1][2],

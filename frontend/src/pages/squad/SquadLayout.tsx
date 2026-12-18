@@ -46,7 +46,7 @@ export default function SquadLayout() {
     { to: "bill", label: "Bill" },
     ...(isOrganizer ? [{ to: "checkout", label: "Checkout" }] : []),
     ...(s.order ? [{ to: "tracking", label: "Order" }] : []),
-    { to: "settlement", label: "Settle up" },
+    { to: "payments", label: s.payments?.open ? `Payments · ${s.payments.paidCount}/${s.payments.memberCount}` : "Payments" },
     { to: "chat", label: "Chat & activity" },
     ...(isOrganizer ? [{ to: "invite", label: "Invite" }] : []),
   ];

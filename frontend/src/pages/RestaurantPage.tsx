@@ -279,7 +279,7 @@ export default function RestaurantPage() {
             className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-cp-orange px-4 py-2.5 text-sm font-semibold text-cp-white transition hover:bg-[#e94b00]"
             to={`/squads/new?source=${source}&restaurant=${encodeURIComponent(id)}&name=${encodeURIComponent(r.name)}&image=${encodeURIComponent(r.imageUrl || "")}`}
           >
-            <Users className="h-4 w-4" /> Start a squad order
+            <Users className="h-4 w-4" /> {sessionStorage.getItem("campal.nextGroup") ? "Use for the squad's new order" : "Start a squad order"}
           </Link>
         </div>
       )}
@@ -413,14 +413,14 @@ export default function RestaurantPage() {
       </ConfirmDialog>
 
       {sharing && squad.data && (
-        <ShareModal item={sharing} squad={squad.data} myId={me?.id ?? 0} onClose={() => setSharing(null)} />
+        <ShareModal item={sharing} squad={squad.data} myId={me?.id ?? 0} sourceLineId={(mine.get(sharing.id) ?? []).at(-1)?.id ?? null} onClose={() => setSharing(null)} />
       )}
       </div>
     </div>
   );
 }
 
-function ShareModal({ item, squad, myId, onClose }: { item: MenuItem; squad: Squad; myId: number; onClose: () => void }) {
+function ShareModal({ item, squad, myId, sourceLineId, onClose }: { item: MenuItem; squad: Squad; myId: number; sourceLineId: number | null; onClose: () => void }) {
   const navigate = useNavigate();
   const others = squad.members.filter((m) => m.id !== myId);
   const [picked, setPicked] = useState<number[]>([]);
@@ -431,7 +431,7 @@ function ShareModal({ item, squad, myId, onClose }: { item: MenuItem; squad: Squ
     mutationFn: () =>
       post<{ id: number }>(`/api/squads/${squad.id}/shared`, {
         item_id: item.id, item_name: item.name, quantity: 1, invitee_ids: picked, split_method: method,
-        total_units: method === "quantity" ? units : null, note: note || null,
+        total_units: method === "quantity" ? units : null, note: note || null, source_cart_item_id: sourceLineId,
       }),
     onSuccess: (room) => navigate(`/squads/${squad.id}/shared/${room.id}`),
     onError: (e) => toast.error(errorMessage(e)),
@@ -441,12 +441,17 @@ function ShareModal({ item, squad, myId, onClose }: { item: MenuItem; squad: Squ
       <p className="text-sm text-muted">
         Invite squad members to share this item. Everyone states their preference, then the group confirms one exact version and split before it goes into the cart.
       </p>
+      {sourceLineId && (
+        <p className="mt-2 rounded-xl bg-brand-50 px-3 py-2 text-xs text-ink">
+          The one already in your cart becomes the shared item once everyone confirms, so the squad pays for it once and splits the cost.
+        </p>
+      )}
       <p className="label mt-4">Share with</p>
       {others.length === 0 && <p className="text-sm text-muted">No other members yet — invite people to the squad first.</p>}
       <div className="space-y-1.5">
         {others.map((m) => (
           <label key={m.id} className={cx("flex cursor-pointer items-center gap-3 rounded-xl border px-3 py-2 text-sm", picked.includes(m.id) ? "border-brand bg-brand-50" : "border-line")}>
-            <input type="checkbox" className="accent-[#fc8019]" checked={picked.includes(m.id)} onChange={() => setPicked((p) => (p.includes(m.id) ? p.filter((x) => x !== m.id) : [...p, m.id]))} />
+            <input type="checkbox" className="accent-[#fd5201]" checked={picked.includes(m.id)} onChange={() => setPicked((p) => (p.includes(m.id) ? p.filter((x) => x !== m.id) : [...p, m.id]))} />
             {m.name}
           </label>
         ))}

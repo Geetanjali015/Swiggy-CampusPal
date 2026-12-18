@@ -6,7 +6,8 @@ import { CheckCircle2, Circle, ExternalLink, Minus, Plus, Receipt, RefreshCw, Ro
 import { api, ApiError, del, errorMessage, patch, post } from "@/lib/api";
 import { cx, dateTime, rupees, timeAgo } from "@/lib/format";
 import type { BillSnapshot, Order, PaymentOptions, PersonalCart, SwiggyCart, SwiggyStatus } from "@/lib/types";
-import { ConfirmDialog, Empty, ErrorBox, Notice, PageLoader, SimulatedBadge, SourceBadge, Spinner, StatusPill, Tabs, VegMark } from "@/components/ui";
+import { ConfirmDialog, Empty, ErrorBox, Notice, PageLoader, SourceBadge, Spinner, StatusPill, Tabs, VegMark } from "@/components/ui";
+import { PoweredBySwiggy } from "@/components/brand";
 import { describeSelection } from "@/components/menu";
 import { BillTable } from "@/pages/squad/SquadMoney";
 import { useAuth } from "@/store/auth";
@@ -38,7 +39,7 @@ export function OrdersPage() {
                 </div>
                 <div className="flex flex-col items-end gap-1">
                   <StatusPill status={o.status} />
-                  {o.isSimulated ? <SimulatedBadge /> : <SourceBadge source={o.source} />}
+                  <SourceBadge source={o.source} />
                 </div>
               </Link>
             ))}
@@ -63,7 +64,7 @@ function SwiggyHistory() {
     return <Notice tone="info">Connect Swiggy and choose an address to see your Swiggy order history. <Link className="underline" to="/settings/swiggy">Swiggy settings</Link></Notice>;
   return (
     <div className="space-y-3">
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-[#fc8019]" checked={active} onChange={(e) => setActive(e.target.checked)} /> Active orders only</label>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-[#fd5201]" checked={active} onChange={(e) => setActive(e.target.checked)} /> Active orders only</label>
       {hist.isLoading && <PageLoader />}
       {hist.error && <ErrorBox error={hist.error} />}
       {hist.data && (hist.data.orders || []).length === 0 && <Empty title="No Swiggy orders found" />}
@@ -159,7 +160,7 @@ export function OrderPage({ idOverride }: { idOverride?: number }) {
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="flex-1 text-xl font-extrabold">{o.restaurant.name}</h1>
           <StatusPill status={o.status} />
-          {o.isSimulated ? <SimulatedBadge /> : <SourceBadge source={o.source} />}
+          <SourceBadge source={o.source} />
         </div>
         <p className="mt-1 text-sm text-muted">
           {o.squad ? <>Squad order for <Link className="font-semibold text-brand" to={`/squads/${o.squad.id}`}>{o.squad.name}</Link> · </> : "Personal order · "}
@@ -167,6 +168,7 @@ export function OrderPage({ idOverride }: { idOverride?: number }) {
           {o.swiggyOrderId && ` · Swiggy #${o.swiggyOrderId}`}
         </p>
         {o.statusText && <p className="mt-3 text-sm font-medium">{o.statusText}</p>}
+        {o.source === "swiggy" && !o.isSimulated && <PoweredBySwiggy className="mt-3" />}
       </div>
 
       {o.status === "pending_payment" && (
@@ -269,7 +271,7 @@ export function OrderPage({ idOverride }: { idOverride?: number }) {
         <section className="card p-5">
           <h2 className="section-title mb-3">Who owes what</h2>
           <BillTable snap={o.bill} highlight={me?.id} />
-          {o.squad && <Link to={`/squads/${o.squad.id}/settlement`} className="btn-primary mt-4 w-full">Settle up</Link>}
+          {o.squad && <Link to={`/squads/${o.squad.id}/payments`} className="btn-primary mt-4 w-full">Payment receipts</Link>}
         </section>
       )}
 
@@ -421,13 +423,13 @@ export function CartPage() {
 
         {isDemo ? (
           <section className="card space-y-3 p-5">
-            <Notice tone="demo">Demo checkout — simulated, no money moves.</Notice>
+            <p className="text-xs text-muted">Sample restaurant: the order is recorded in CamPal and nothing is charged.</p>
             {demoOpts.data?.options.map((o) => (
               <label key={o.key} className={cx("flex cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 text-sm", choice === o.key ? "border-brand bg-brand-50" : "border-line")}>
-                <input type="radio" className="accent-[#fc8019]" checked={choice === o.key} onChange={() => setChoice(o.key)} /> {o.label}
+                <input type="radio" className="accent-[#fd5201]" checked={choice === o.key} onChange={() => setChoice(o.key)} /> {o.label}
               </label>
             ))}
-            <button className="btn-primary w-full" disabled={!choice} onClick={() => setConfirming(true)}>Place simulated order</button>
+            <button className="btn-primary w-full" disabled={!choice} onClick={() => setConfirming(true)}>Place order</button>
           </section>
         ) : (
           <section className="card space-y-3 p-5">
@@ -440,7 +442,7 @@ export function CartPage() {
               <>
                 {swOpts.data.options.map((o) => (
                   <label key={o.key} className={cx("flex cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 text-sm", choice === o.key ? "border-brand bg-brand-50" : "border-line", !o.enabled && "opacity-50")}>
-                    <input type="radio" className="accent-[#fc8019]" disabled={!o.enabled} checked={choice === o.key} onChange={() => setChoice(o.key)} /> {o.label}
+                    <input type="radio" className="accent-[#fd5201]" disabled={!o.enabled} checked={choice === o.key} onChange={() => setChoice(o.key)} /> {o.label}
                   </label>
                 ))}
                 <button className="btn-primary w-full" disabled={!choice} onClick={() => setConfirming(true)}>Place Swiggy order · {rupees(total)}</button>

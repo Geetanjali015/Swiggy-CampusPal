@@ -35,8 +35,6 @@ export function SharedListPage() {
       )}
       <div className="grid gap-3 md:grid-cols-2">
         {rooms.data!.map((r) => {
-          const confirmed = r.participants.filter((p) => p.status === "joined" && p.confirmed).length;
-          const joined = r.participants.filter((p) => p.status === "joined").length;
           return (
             <Link
               key={r.id}
@@ -51,7 +49,10 @@ export function SharedListPage() {
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2"><p className="truncate font-bold">{r.itemName}</p><StatusPill status={r.status} /></div>
                 <p className="text-xs text-muted">by {r.creator.name} · {r.splitMethod} split · {timeAgo(r.createdAt)}</p>
-                <p className="mt-1 text-sm">{confirmed}/{joined} confirmed v{r.proposal.version}{r.proposal.total != null ? ` · ${rupees(r.proposal.total)}` : ""}</p>
+                <p className="mt-1 text-sm">
+                  <b>{r.confirmedCount}/{r.requiredCount} confirmed</b> · {CONFIRM_LABEL[r.confirmationStatus]} · v{r.proposal.version}
+                  {r.proposal.total != null ? ` · ${rupees(r.proposal.total)}` : ""}
+                </p>
                 {r.myStatus === "invited" && <span className="badge mt-1 bg-brand text-white">You're invited</span>}
               </div>
             </Link>
@@ -61,6 +62,13 @@ export function SharedListPage() {
     </div>
   );
 }
+
+const CONFIRM_LABEL: Record<SharedRoom["confirmationStatus"], string> = {
+  awaiting: "Awaiting confirmations",
+  partial: "Partially confirmed",
+  everyone_confirmed: "Everyone confirmed",
+  cancelled: "Cancelled",
+};
 
 function sameSelection(a: Selection | null | undefined, b: Selection | null | undefined): boolean {
   const key = (s: Selection | null | undefined) =>
@@ -111,6 +119,10 @@ export function SharedRoomPage() {
         <div className="flex-1">
           <div className="flex flex-wrap items-center gap-2"><h2 className="text-xl font-extrabold">{r.itemName}</h2><StatusPill status={r.status} /></div>
           <p className="text-sm text-muted">Started by {r.creator.name} · quantity {r.quantity}</p>
+          <p className="mt-1 text-sm"><b>{r.confirmedCount}/{r.requiredCount} confirmed</b> · {CONFIRM_LABEL[r.confirmationStatus]}</p>
+          {r.sourceCartItemId && r.status !== "added" && r.status !== "cancelled" && (
+            <p className="mt-1 text-xs text-muted">Once it's added, this shared dish replaces {r.creator.name}'s own one in the cart, so it's only paid for once.</p>
+          )}
           {r.note && <p className="mt-1 text-sm italic">“{r.note}”</p>}
         </div>
       </div>

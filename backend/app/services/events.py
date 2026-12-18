@@ -106,3 +106,49 @@ def notify(
             )
         )
         hub.publish(user_room(u.id), {"type": "notification", "title": title})
+
+
+ESSENTIAL_TYPES |= {"payment_failed", "payment_initiated", "squad_new_order"}
+
+
+def order_status_notify(
+    db: Session,
+    order,
+    key: str,
+    title: str,
+    body: str | None = None,
+    users: list[User] | None = None,
+    link: str | None = None,
+) -> bool:
+    """Notify about one order status transition, at most once per (order, status).
+    The record of what was sent lives on the order itself, so repeated polls,
+    retries or duplicate callbacks never create a second notification."""
+    from app.models import SquadMember  # local import: avoids a cycle with the models package
+
+    tracking = dict(order.tracking or {})
+    sent = list(tracking.get("notified") or [])
+    if key in sent:
+        return False
+    tracking["notified"] = sent + [key]
+    order.tracking = tracking
+    if users is None:
+        if order.squad_id:
+            users = [m.user for m in db.query(SquadMember).filter_by(squad_id=order.squad_id, status="active")]
+        else:
+            users = [order.user]
+    notify(db, users, "order_status", title, body, link or f"/orders/{order.id}", squad_id=order.squad_id)
+    return True
+
+
+def notify_tracking_update(db: Session, order, label: str) -> None:
+    """Turn a real Swiggy tracking status into a notification (only statuses
+    Swiggy actually returned; nothing is inferred)."""
+    track = (order.tracking or {}).get("track") or {}
+    status = track.get("orderStatus")
+    if status:
+        text = track.get("title") or str(status).replace("_", " ").capitalize()
+        order_status_notify(db, order, f"track:{status}", f"{label}: {text}", track.get("subtitle"))
+    if order.status == "delivered":
+        order_status_notify(db, order, "delivered", f"{label}: delivered", f"Your order from {order.restaurant_name} has been delivered.")
+    elif order.status == "cancelled":
+        order_status_notify(db, order, "cancelled", f"{label}: cancelled", order.status_text)

@@ -31,7 +31,19 @@ async def lifespan(app: FastAPI):
         from app.db.seed import seed_if_empty
 
         seed_if_empty()
+    from app.db.session import SessionLocal
+    from app.services.campuses import ensure_supported_campus
+
+    with SessionLocal() as db:
+        ensure_supported_campus(db)
+    watcher = None
+    if s.swiggy_enabled and s.environment != "test":
+        from app.services.order_watch import run_forever
+
+        watcher = asyncio.create_task(run_forever())
     yield
+    if watcher is not None:
+        watcher.cancel()
 
 
 def create_app() -> FastAPI:

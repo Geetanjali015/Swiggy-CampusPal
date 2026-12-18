@@ -11,6 +11,7 @@ import { useCampuses } from "@/lib/useMe";
 import { useAuth } from "@/store/auth";
 import type { User } from "@/lib/types";
 import { Avatar, ErrorBox, Field, Notice, Spinner } from "@/components/ui";
+import { PoweredBySwiggy } from "@/components/brand";
 import { Logo } from "@/components/Layout";
 
 function useNext(): string {
@@ -31,6 +32,7 @@ function AuthShell({ title, subtitle, children }: { title: string; subtitle?: Re
           {subtitle && <p className="mt-1 text-sm text-muted">{subtitle}</p>}
           <div className="mt-6">{children}</div>
         </div>
+        <PoweredBySwiggy className="mt-6 w-full justify-center" />
       </div>
     </div>
   );
@@ -101,7 +103,7 @@ export function LoginPage() {
       {demo.data && demo.data.length > 0 && (
         <div className="mt-8 border-t border-line pt-6">
           <p className="mb-1 flex items-center gap-1.5 text-sm font-semibold">
-            <FlaskConical className="h-4 w-4 text-violet-600" /> Demo accounts
+            <FlaskConical className="h-4 w-4 text-brand" /> Test accounts
           </p>
           <p className="mb-3 text-xs text-muted">
             One-click sign-in for local testing. Open a second browser profile to act as another squad member.
@@ -171,9 +173,8 @@ export function SignupPage() {
         <Field label="Password" error={formState.errors.password?.message}>
           <input className="input" type="password" autoComplete="new-password" {...register("password")} />
         </Field>
-        <Field label="Campus" hint="You can change this later in your profile.">
+        <Field label="Campus" hint="CamPal is currently available at SRM Institute of Science and Technology.">
           <select className="input" {...register("campusId")}>
-            <option value="">Select campus</option>
             {campuses.data?.map((c) => (
               <option key={c.id} value={c.id}>{c.name}</option>
             ))}

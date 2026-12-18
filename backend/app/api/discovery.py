@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.common import require_demo_catalogue
 from app.api.deps import get_current_user
 from app.api.swiggy_common import address_for, swiggy_tools
 from app.db.session import get_db
@@ -74,6 +75,7 @@ async def restaurants(
     db: Session = Depends(get_db),
 ):
     if source == "demo":
+        require_demo_catalogue()
         return {"source": "demo", "restaurants": catalog.search_restaurants(
             db, q, veg=veg, min_rating=min_rating, max_delivery=max_delivery, max_cost_for_two=max_cost_for_two,
             offers_only=offers_only, open_only=open_only, cuisine=cuisine, sort=sort), "dishes": []}
@@ -95,6 +97,7 @@ async def restaurant_menu(
     db: Session = Depends(get_db),
 ):
     if source == "demo":
+        require_demo_catalogue()
         try:
             m = catalog.menu(db, int(restaurant_id))
         except ValueError:
@@ -121,6 +124,7 @@ async def dish_search(
     db: Session = Depends(get_db),
 ):
     if source == "demo":
+        require_demo_catalogue()
         rid = int(restaurant_id) if restaurant_id and restaurant_id.isdigit() else None
         return {"source": "demo", "items": catalog.search_dishes(db, q, veg, rid), "hasMore": False}
     tools, addr = _swiggy_context(db, user, squad_id, address_id)
@@ -141,6 +145,7 @@ async def item_details(
     """Full customization details. For Swiggy this uses search_menu scoped to
     the restaurant, as the get_restaurant_menu docs instruct."""
     if source == "demo":
+        require_demo_catalogue()
         it = catalog.get_item(db, restaurant_id, item_id)
         if it is None:
             raise HTTPException(404, "Item not found")

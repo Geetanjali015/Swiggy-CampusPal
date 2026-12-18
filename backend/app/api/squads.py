@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.common import DEMO_PAYMENT_OPTIONS, price_or_422, resolve_item, start_order
+from app.api.common import DEMO_PAYMENT_OPTIONS, require_demo_catalogue, price_or_422, resolve_item, start_order
 from app.api.deps import get_current_user, get_optional_user
 from app.api.swiggy_common import swiggy_tools
 from app.core.time import to_naive_utc, utcnow
@@ -25,13 +25,16 @@ from app.models import (
     SharedItemRoom,
     Squad,
     SquadCartItem,
+    SquadGroup,
     SquadMember,
     SquadMessage,
     User,
 )
 from app.schemas import iso, order_dict
+from app.services import payments as pay
 from app.services import squads as svc
-from app.services.events import log_activity, notify, publish_squad
+from app.services.events import log_activity, notify, order_status_notify, publish_squad
+from app.services.allocation import AllocationError, shared_weights, split_by_weights
 from app.services.shared_items import room_dict
 
 router = APIRouter(prefix="/api", tags=["squads"])
@@ -56,6 +59,10 @@ class SquadCreateIn(BaseModel):
     is_private: bool = True
     swiggy_address_id: str | None = None
     swiggy_address_label: str | None = None
+    group_id: int | None = None  # start a new order for an existing squad
+
+
+IN_PROGRESS = ("open", "locked", "ordering")
 
 
 @router.post("/squads")
@@ -67,6 +74,7 @@ def create_squad(body: SquadCreateIn, user: User = Depends(get_current_user), db
     if order_dl < join_dl:
         raise HTTPException(422, "The ordering deadline must be after the joining deadline")
     if body.restaurant_source == "demo":
+        require_demo_catalogue()
         r = db.get(Restaurant, int(body.restaurant_id)) if body.restaurant_id.isdigit() else None
         if r is None:
             raise HTTPException(422, "Unknown demo restaurant")
@@ -78,6 +86,23 @@ def create_squad(body: SquadCreateIn, user: User = Depends(get_current_user), db
         if not body.restaurant_name:
             raise HTTPException(422, "Restaurant name is required")
         name, image = body.restaurant_name, body.restaurant_image
+    group: SquadGroup | None = None
+    previous_members: list[User] = []
+    if body.group_id is not None:
+        group = db.get(SquadGroup, body.group_id)
+        if group is None or group.deleted_at is not None:
+            raise HTTPException(404, "Squad not found")
+        if group.organizer_id != user.id:
+            raise HTTPException(403, "Only the squad's organizer can start a new order")
+        orders = list(db.scalars(select(Squad).where(Squad.group_id == group.id).order_by(Squad.id)))
+        if any(o.status in IN_PROGRESS for o in orders):
+            raise HTTPException(409, "This squad already has an order in progress. Finish or cancel it first.")
+        if orders:
+            seen: dict[int, User] = {}
+            for m in svc.active_members(orders[-1]):
+                if m.user_id != user.id:
+                    seen[m.user_id] = m.user
+            previous_members = list(seen.values())
     campus_id = body.campus_id or user.campus_id
     if body.pickup_location_id:
         p = db.get(PickupLocation, body.pickup_location_id)
@@ -87,8 +112,14 @@ def create_squad(body: SquadCreateIn, user: User = Depends(get_current_user), db
         w = db.get(OrderWindow, body.order_window_id)
         if w is None or w.campus_id != campus_id:
             raise HTTPException(422, "Order window is not on this campus")
+    if group is None:
+        group = SquadGroup(name=body.name.strip(), organizer_id=user.id)
+        db.add(group)
+        db.flush()
+    elif group.archived_at is not None:
+        group.archived_at = None  # ordering again brings the squad back to Active
     squad = Squad(
-        name=body.name.strip(), campus_id=campus_id, organizer_id=user.id, restaurant_source=body.restaurant_source,
+        group_id=group.id, name=group.name, campus_id=campus_id, organizer_id=user.id, restaurant_source=body.restaurant_source,
         restaurant_ref=body.restaurant_id, restaurant_name=name, restaurant_image=image,
         pickup_location_id=body.pickup_location_id, location_note=body.location_note,
         order_window_id=body.order_window_id, join_deadline=join_dl, order_deadline=order_dl,
@@ -99,8 +130,16 @@ def create_squad(body: SquadCreateIn, user: User = Depends(get_current_user), db
     db.add(squad)
     db.flush()
     db.add(SquadMember(squad_id=squad.id, user_id=user.id, role="organizer"))
+    for u in previous_members:  # the existing squad members are part of the new order
+        db.add(SquadMember(squad_id=squad.id, user_id=u.id, role="member"))
     inv = svc.create_invitation(db, squad, user)
-    log_activity(db, squad, user, "squad_created", f"{user.name} created the squad for {name}")
+    if previous_members:
+        log_activity(db, squad, user, "squad_created", f"{user.name} started a new order from {name}")
+        notify(db, previous_members, "squad_new_order", f"{group.name}: new order from {name}",
+               f"{user.name} started a new squad order. Add your food before the deadline.",
+               link=f"/squads/{squad.id}", squad_id=squad.id)
+    else:
+        log_activity(db, squad, user, "squad_created", f"{user.name} created the squad for {name}")
     db.commit()
     db.refresh(squad)
     return {**svc.squad_summary(db, squad, user.id), "invite": svc.invite_urls(inv)}
@@ -111,9 +150,112 @@ def my_squads(user: User = Depends(get_current_user), db: Session = Depends(get_
     squads = db.scalars(
         select(Squad).join(SquadMember, SquadMember.squad_id == Squad.id)
         .where(SquadMember.user_id == user.id, SquadMember.status == "active")
-        .order_by(Squad.created_at.desc())
+        .order_by(Squad.id.desc())
     ).unique()
-    return [svc.squad_summary(db, s, user.id) for s in squads]
+    latest: list[Squad] = []
+    seen: set[int] = set()
+    for s in squads:  # a squad with several orders shows once, as its latest order
+        if s.group is not None and s.group.deleted_at is not None:
+            continue
+        key = s.group_id or -s.id
+        if key in seen:
+            continue
+        seen.add(key)
+        latest.append(s)
+    return [svc.squad_summary(db, s, user.id) for s in latest]
+
+
+@router.get("/squads/{squad_id}/history")
+def squad_history(squad_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Every order of this squad that the viewer took part in, newest first."""
+    squad, _ = svc.require_member(db, squad_id, user)
+    if squad.group_id is None:
+        rows = [squad]
+    else:
+        rows = list(db.scalars(
+            select(Squad).join(SquadMember, SquadMember.squad_id == Squad.id)
+            .where(Squad.group_id == squad.group_id, SquadMember.user_id == user.id)
+            .order_by(Squad.id.desc())).unique())
+    all_ids = [squad.id] if squad.group_id is None else list(db.scalars(
+        select(Squad.id).where(Squad.group_id == squad.group_id).order_by(Squad.id)))
+    out = []
+    for s in rows:
+        final = svc.latest_snapshot(db, s, "final")
+        order = db.scalar(select(Order).where(Order.squad_id == s.id).order_by(Order.id.desc()))
+        out.append({"id": s.id, "orderNumber": all_ids.index(s.id) + 1 if s.id in all_ids else None,
+                    "restaurant": {"name": s.restaurant_name, "imageUrl": s.restaurant_image, "source": s.restaurant_source},
+                    "status": s.status, "createdAt": iso(s.created_at), "total": final.total_paise if final else None,
+                    "itemCount": sum(i.quantity for i in svc.cart_items(db, s)), "orderId": order.id if order else None,
+                    "isCurrent": s.id == squad.id})
+    return {"group": {"id": squad.group_id, "name": squad.group.name if squad.group else squad.name}, "orders": out}
+
+
+def _group_for_organizer(db: Session, group_id: int, user: User) -> tuple[SquadGroup, list[Squad]]:
+    group = db.get(SquadGroup, group_id)
+    if group is None or group.deleted_at is not None:
+        raise HTTPException(404, "Squad not found")
+    if group.organizer_id != user.id:
+        raise HTTPException(403, "Only the squad's organizer can manage it")
+    return group, list(db.scalars(select(Squad).where(Squad.group_id == group.id).order_by(Squad.id)))
+
+
+def _publish_group(orders: list[Squad]) -> None:
+    for o in orders:
+        publish_squad(o.id, "squad")
+
+
+@router.post("/squad-groups/{group_id}/archive")
+def archive_group(group_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    group, orders = _group_for_organizer(db, group_id, user)
+    if any(o.status in IN_PROGRESS for o in orders):
+        raise HTTPException(409, "This squad has an order in progress. Finish or cancel it before archiving.")
+    group.archived_at = utcnow()
+    db.commit()
+    _publish_group(orders)
+    return {"ok": True}
+
+
+@router.post("/squad-groups/{group_id}/restore")
+def restore_group(group_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    group, orders = _group_for_organizer(db, group_id, user)
+    group.archived_at = None
+    db.commit()
+    _publish_group(orders)
+    return {"ok": True}
+
+
+def delete_problem(db: Session, orders: list[Squad]) -> str | None:
+    """Deleting is only safe when nothing needs to be kept for history or accounting."""
+    ids = [o.id for o in orders]
+    if any(o.status != "cancelled" for o in orders):
+        return "This squad has an active or completed order. Archive it instead to keep its history."
+    if ids and db.scalar(select(Order.id).where(Order.squad_id.in_(ids)).limit(1)):
+        return "This squad placed an order, so its records must be kept. Archive it instead."
+    from app.models import PaymentTransaction
+
+    if ids and db.scalar(select(PaymentTransaction.id).where(PaymentTransaction.squad_id.in_(ids),
+                                                             PaymentTransaction.status == "verified").limit(1)):
+        return "This squad has payment records that must be kept. Archive it instead."
+    return None
+
+
+@router.get("/squad-groups/{group_id}/delete-check")
+def delete_check(group_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _, orders = _group_for_organizer(db, group_id, user)
+    problem = delete_problem(db, orders)
+    return {"canDelete": problem is None, "reason": problem}
+
+
+@router.delete("/squad-groups/{group_id}")
+def delete_group(group_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    group, orders = _group_for_organizer(db, group_id, user)
+    problem = delete_problem(db, orders)
+    if problem:
+        raise HTTPException(409, problem)
+    group.deleted_at = utcnow()  # hidden everywhere; rows kept so nothing dangles
+    db.commit()
+    _publish_group(orders)
+    return {"ok": True}
 
 
 @router.get("/squads/{squad_id}")
@@ -157,6 +299,8 @@ def update_squad(squad_id: int, body: SquadUpdateIn, user: User = Depends(get_cu
         raise HTTPException(422, "Member limit is below the current member count")
     for k, v in data.items():
         setattr(squad, k, v)
+    if data.get("name") and squad.group is not None:
+        squad.group.name = squad.name
     if "join_deadline" in data:
         inv = svc.current_invitation(db, squad)
         if inv:
@@ -296,6 +440,19 @@ def selections_done(squad_id: int, body: DoneIn, user: User = Depends(get_curren
 # -------------------------------------------------------------------- cart
 
 
+def _shared_info(i: SquadCartItem, room: SharedItemRoom) -> dict:
+    """One shared dish: its single total and each participant's exact share."""
+    joined = [p for p in room.participants if p.status == "joined"]
+    total = i.unit_price_paise * i.quantity
+    try:
+        split = split_by_weights(total, shared_weights(room.split_method, {p.user_id: p.share_weight for p in joined}))
+    except AllocationError:
+        split = {}
+    return {"roomId": room.id, "participants": [p.user.name for p in joined], "splitMethod": room.split_method,
+            "shares": [{"userId": p.user_id, "name": p.user.name, "avatarUrl": p.user.avatar_url,
+                        "amount": split.get(p.user_id)} for p in joined]}
+
+
 def _cart_item_dict(i: SquadCartItem, viewer: int, rooms: dict[int, SharedItemRoom]) -> dict:
     room = rooms.get(i.shared_room_id) if i.shared_room_id else None
     return {
@@ -310,8 +467,7 @@ def _cart_item_dict(i: SquadCartItem, viewer: int, rooms: dict[int, SharedItemRo
         "customizations": i.customizations,
         "note": i.note,
         "isMine": i.user_id == viewer,
-        "shared": {"roomId": room.id, "participants": [p.user.name for p in room.participants if p.status == "joined"],
-                   "splitMethod": room.split_method} if room else None,
+        "shared": _shared_info(i, room) if room else None,
         "createdAt": iso(i.created_at),
     }
 
@@ -482,12 +638,10 @@ def approve_estimate(squad_id: int, user: User = Depends(get_current_user), db: 
         raise HTTPException(409, "Swiggy squads are approved against the real Swiggy cart")
     if squad.status != "locked":
         raise HTTPException(409, "Lock the cart first")
-    est = svc.compute_estimate(db, squad, persist=True)
-    snap = db.get(BillSnapshot, est["snapshotId"])
-    snap.approved_by, snap.approved_at = user.id, utcnow()
+    snap = svc.approve_estimate(db, squad, user)
     log_activity(db, squad, user, "bill_reviewed", f"{user.name} reviewed the bill (₹{snap.total_paise / 100:.2f})")
     db.commit()
-    publish_squad(squad.id, "bill", "activity")
+    publish_squad(squad.id, "bill", "activity", "payments", "squad")
     return svc.snapshot_dict(db, squad, snap)
 
 
@@ -497,10 +651,14 @@ def approve_actual(squad_id: int, snapshot_id: int, user: User = Depends(get_cur
     snap = db.get(BillSnapshot, snapshot_id)
     if snap is None or snap.squad_id != squad.id or snap.kind != "actual" or snap.superseded:
         raise HTTPException(404, "Bill not found or out of date; re-sync the Swiggy cart")
+    if squad.status != "locked":
+        raise HTTPException(409, "Lock the cart first")
     snap.approved_by, snap.approved_at = user.id, utcnow()
+    db.flush()
+    pay.open_collection(db, squad, snap, user)  # members pay their share of THIS bill before checkout
     log_activity(db, squad, user, "bill_reviewed", f"{user.name} approved the Swiggy bill (₹{snap.total_paise / 100:.2f})")
     db.commit()
-    publish_squad(squad.id, "bill", "activity")
+    publish_squad(squad.id, "bill", "activity", "payments", "squad")
     return svc.snapshot_dict(db, squad, snap)
 
 
@@ -537,10 +695,12 @@ def demo_place(squad_id: int, body: DemoPlaceIn, user: User = Depends(get_curren
     choice = next((o for o in DEMO_PAYMENT_OPTIONS["options"] if o["key"] == body.choice_key), None)
     if choice is None:
         raise HTTPException(422, "Choose a payment option")
+    pay.require_all_paid(db, squad, snap)
+    pay.claim_checkout(db, squad)
     order = start_order(db, user, source="demo", restaurant_ref=squad.restaurant_ref, restaurant_name=squad.restaurant_name,
                         squad_id=squad.id, simulated=True, commit=False)
     order.status = "placed"
-    order.status_text = "Simulated order placed (demo mode)"
+    order.status_text = "Practice order placed (sample restaurant, not sent to Swiggy)"
     order.payment_method, order.payment_method_label = body.choice_key, choice["label"]
     order.payment_status = "simulated"
     order.total_paise = snap.total_paise
@@ -549,11 +709,11 @@ def demo_place(squad_id: int, body: DemoPlaceIn, user: User = Depends(get_curren
     order.address_label = squad.pickup_location.name if squad.pickup_location else squad.location_note
     svc.finalize_bill(db, squad, snap, order)
     squad.status = "ordered"
-    log_activity(db, squad, user, "order_placed", "Simulated order placed (demo mode — no real payment)")
-    notify(db, [m.user for m in svc.active_members(squad)], "order_confirmed", f"{squad.name}: order placed (demo)",
-           "Simulated order. See what you owe the organizer.", link=f"/squads/{squad.id}/settlement", squad_id=squad.id)
+    log_activity(db, squad, user, "order_placed", f"{user.name} placed the order")
+    notify(db, [m.user for m in svc.active_members(squad)], "order_confirmed", f"{squad.name}: order placed",
+           f"Your squad order from {squad.restaurant_name} has been placed.", link=f"/orders/{order.id}", squad_id=squad.id)
     db.commit()
-    publish_squad(squad.id, "squad", "bill", "order", "activity", "settlement")
+    publish_squad(squad.id, "squad", "bill", "order", "activity", "payments")
     return order_dict(order)
 
 
@@ -644,11 +804,12 @@ async def squad_place(squad_id: int, body: PlaceIn, user: User = Depends(get_cur
         raise HTTPException(409, "Sync the Swiggy cart and approve the bill first")
     if snap.total_paise != body.expected_total:
         raise HTTPException(409, "The bill changed. Review it again.")
+    pay.require_all_paid(db, squad, snap)  # every member has cleared their share first
     tools = swiggy_tools(db, user)
+    pay.claim_checkout(db, squad)
     order = start_order(db, user, source="swiggy", restaurant_ref=squad.restaurant_ref,
-                        restaurant_name=squad.restaurant_name, squad_id=squad.id, simulated=False)
+                        restaurant_name=squad.restaurant_name, squad_id=squad.id, simulated=False, commit=False)
     order.address_label = squad.swiggy_address_label
-    squad.status = "ordering"
     db.commit()
     try:
         await payment_service.place_order(db, tools, order=order, address_id=squad.swiggy_address_id,
@@ -678,23 +839,33 @@ def _after_order_update(db: Session, squad: Squad, order: Order, actor: User) ->
             svc.finalize_bill(db, squad, snap, order)
         squad.status = "ordered"
         log_activity(db, squad, actor, "order_confirmed", f"Swiggy confirmed the order #{order.swiggy_order_id}")
-        notify(db, members, "order_confirmed", f"{squad.name}: Swiggy order confirmed",
-               "Track it together and settle up with the organizer.", link=f"/squads/{squad.id}/tracking", squad_id=squad.id)
+        order_status_notify(db, order, "placed", f"{squad.name}: your squad order has been placed",
+                            f"Swiggy confirmed your order from {squad.restaurant_name}.")
     elif order.status == "pending_payment":
         log_activity(db, squad, actor, "payment_pending", "Waiting for UPI payment. The order is not placed yet.")
-        notify(db, [squad.organizer], "payment_pending", "Complete the UPI payment",
-               link=f"/squads/{squad.id}/checkout", squad_id=squad.id)
+        order_status_notify(db, order, "payment_pending", f"{squad.name}: complete the UPI payment",
+                            "The order is placed once Swiggy confirms the payment.", users=[squad.organizer],
+                            link=f"/squads/{squad.id}/checkout")
     elif order.status in ("failed", "cancelled", "refund_initiated"):
         squad.status = "locked" if order.status == "failed" else squad.status
         log_activity(db, squad, actor, "payment_failed", order.status_text or "Payment did not complete")
-        notify(db, [squad.organizer], "payment_pending", f"{squad.name}: {order.status_text}", squad_id=squad.id)
+        if order.status == "failed":
+            order_status_notify(db, order, "payment_failed", f"{squad.name}: Swiggy payment failed",
+                                order.status_text, users=[squad.organizer], link=f"/squads/{squad.id}/checkout")
+        else:
+            order_status_notify(db, order, order.status, f"{squad.name}: order {order.status.replace('_', ' ')}",
+                                order.status_text)
     elif order.status == "unknown":
         log_activity(db, squad, actor, "order_unknown", order.status_text or "Order outcome unknown")
     elif order.status == "delivered" and squad.status == "ordered":
         squad.status = "completed"
-        notify(db, members, "order_status", f"{squad.name}: delivered", squad_id=squad.id)
+        order_status_notify(db, order, "delivered", f"{squad.name}: your squad order has been delivered",
+                            f"From {squad.restaurant_name}. Enjoy!")
+    if order.payment_status == "paid" and order.status in ("placed", "delivered"):
+        order_status_notify(db, order, "payment_successful", f"{squad.name}: Swiggy payment successful",
+                            None, users=[squad.organizer])
     db.commit()
-    publish_squad(squad.id, "squad", "bill", "order", "activity", "settlement")
+    publish_squad(squad.id, "squad", "bill", "order", "activity", "payments")
 
 
 @router.get("/squads/{squad_id}/order")
@@ -704,7 +875,39 @@ def squad_order(squad_id: int, user: User = Depends(get_current_user), db: Sessi
     return order_dict(order) if order else None
 
 
-# ------------------------------------------------------------- settlements
+# ---------------------------------------------------------------- payments
+
+
+@router.get("/squads/{squad_id}/payments")
+def payments(squad_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    squad, _ = svc.require_member(db, squad_id, user)
+    return pay.detail(db, squad, user.id)
+
+
+class ReportPaymentIn(BaseModel):
+    reference: str | None = Field(default=None, max_length=120)
+
+
+@router.post("/squads/{squad_id}/payments/me/report")
+def report_payment(squad_id: int, body: ReportPaymentIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    squad, _ = svc.require_member(db, squad_id, user)
+    pay.report_payment(db, squad, user, body.reference)
+    return pay.detail(db, squad, user.id)
+
+
+class VerifyPaymentIn(BaseModel):
+    received: bool
+
+
+@router.post("/squads/{squad_id}/payments/{user_id}/verify")
+def verify_payment(squad_id: int, user_id: int, body: VerifyPaymentIn, user: User = Depends(get_current_user),
+                   db: Session = Depends(get_db)):
+    squad, _ = svc.require_organizer(db, squad_id, user)
+    pay.verify_payment(db, squad, user, user_id, body.received)
+    return pay.detail(db, squad, user.id)
+
+
+# ------------------------------------------------- settlements (orders placed before pay-first)
 
 
 @router.get("/squads/{squad_id}/settlements")

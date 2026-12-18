@@ -66,3 +66,13 @@ def test_discount_larger_than_bill_rejected():
 def test_negative_amount_rejected():
     with pytest.raises(AllocationError):
         allocate([BillLine("a", "x", -1, {1: 1})], Charges(), [1])
+
+
+def test_shared_item_rounding_never_creates_or_removes_money():
+    from app.services.allocation import split_by_weights
+
+    assert split_by_weights(10000, {1: 1, 2: 1, 3: 1}) == {1: 3334, 2: 3333, 3: 3333}   # ₹100 three ways
+    assert split_by_weights(9900, {1: 1, 2: 1}) == {1: 4950, 2: 4950}                   # ₹99 two ways
+    for amount in (1, 99, 9901, 12345):
+        for weights in ({1: 1, 2: 1, 3: 1, 4: 1}, {1: 50, 2: 30, 3: 20}, {1: 3, 2: 2, 3: 1}):
+            assert sum(split_by_weights(amount, weights).values()) == amount

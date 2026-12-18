@@ -5,7 +5,7 @@ import { api } from "@/lib/api";
 import { rupees, timeAgo } from "@/lib/format";
 import { useMe } from "@/lib/useMe";
 import type { MenuItem, Order, Restaurant, Squad, SwiggyStatus } from "@/lib/types";
-import { Countdown, ErrorBox, Notice, PageLoader, SimulatedBadge, SourceBadge, StatusPill, VegMark } from "@/components/ui";
+import { Countdown, ErrorBox, Notice, PageLoader, StatusPill, VegMark } from "@/components/ui";
 import { RestaurantCard } from "@/components/menu";
 import { FoodCategoryRail, Rail } from "@/components/discovery";
 
@@ -45,8 +45,8 @@ export default function HomePage() {
 
       {swiggy.data && !swiggy.data.connected && swiggy.data.enabled && (
         <Notice tone="info">
-          <span className="font-semibold">Browsing demo data.</span> Restaurants below are fictional sample data. To order real food,{" "}
-          <Link to="/settings/swiggy" className="font-semibold underline">connect your Swiggy account</Link> — CamPal uses Swiggy's official MCP server and never sees your Swiggy password.
+          <span className="font-semibold">Order from Swiggy restaurants.</span>{" "}
+          <Link to="/settings/swiggy" className="font-semibold underline">Connect your Swiggy account</Link> to browse Swiggy and place your squad's order. You sign in on Swiggy's own page; CamPal never sees your Swiggy password.
         </Notice>
       )}
 
@@ -86,7 +86,6 @@ export default function HomePage() {
         <section>
           <div className="mb-5 flex items-center gap-2">
             <h2 className="font-display text-2xl font-extrabold tracking-tight text-cp-ink">Offers near campus</h2>
-            <SourceBadge source="demo" />
           </div>
           <div className="grid grid-cols-1 gap-x-6 gap-y-8 min-[480px]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {h.offers.slice(0, 4).map((r) => (
@@ -140,7 +139,6 @@ export default function HomePage() {
                   <p className="text-xs text-cp-muted">{timeAgo(o.createdAt)} · {rupees(o.total)}</p>
                 </div>
                 <div className="flex shrink-0 flex-col items-end gap-1">
-                  {o.isSimulated && <SimulatedBadge />}
                   <StatusPill status={o.status} />
                 </div>
               </Link>

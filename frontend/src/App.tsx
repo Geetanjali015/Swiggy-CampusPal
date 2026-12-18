@@ -14,7 +14,7 @@ import SquadLayout, { useSquad } from "@/pages/squad/SquadLayout";
 import SquadOverview, { SquadInvitePage } from "@/pages/squad/SquadOverview";
 import SquadCartPage from "@/pages/squad/SquadCart";
 import { SharedListPage, SharedRoomPage } from "@/pages/squad/SharedRooms";
-import { SquadBillPage, SquadCheckoutPage, SquadSettlementPage } from "@/pages/squad/SquadMoney";
+import { SquadBillPage, SquadCheckoutPage, SquadPaymentsPage } from "@/pages/squad/SquadMoney";
 import SquadChatPage from "@/pages/squad/SquadChat";
 import { CartPage, OrderPage, OrdersPage } from "@/pages/OrderPages";
 import { NotificationsPage, ProfilePage, SwiggySettingsPage } from "@/pages/AccountPages";
@@ -74,7 +74,8 @@ export default function App() {
             <Route path="bill" element={<SquadBillPage />} />
             <Route path="checkout" element={<SquadCheckoutPage />} />
             <Route path="tracking" element={<SquadTracking />} />
-            <Route path="settlement" element={<SquadSettlementPage />} />
+            <Route path="payments" element={<SquadPaymentsPage />} />
+            <Route path="settlement" element={<Navigate to="../payments" relative="path" replace />} />
             <Route path="chat" element={<SquadChatPage />} />
             <Route path="invite" element={<SquadInvitePage />} />
           </Route>

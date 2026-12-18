@@ -195,20 +195,25 @@ def test_full_demo_squad_flow(client, users):
     assert sum(m["total"] for m in est["members"]) == est["total"]
     assert est["kind"] == "estimate"
 
-    # checkout needs approval + explicit confirmation; result is labelled simulated
+    # pay before ordering: the bill is approved at lock and every member pays first
+    s = client.get(f"/api/squads/{sid}", headers=a).json()
+    assert s["payments"]["open"] and s["payments"]["paidCount"] == 1 and s["payments"]["memberCount"] == 3
     assert client.post(f"/api/squads/{sid}/checkout/demo/place", headers=a, json={"choice_key": "demo_cod", "confirm": True}).status_code == 409
-    client.post(f"/api/squads/{sid}/bill/approve-estimate", headers=a)
+    assert client.post(f"/api/squads/{sid}/payments/me/report", headers=b, json={"reference": "UPI 123"}).status_code == 200
+    assert client.post(f"/api/squads/{sid}/payments/{ib}/verify", headers=c, json={"received": True}).status_code == 403
+    assert client.post(f"/api/squads/{sid}/payments/{ib}/verify", headers=a, json={"received": True}).status_code == 200
+    assert client.post(f"/api/squads/{sid}/checkout/demo/place", headers=a, json={"choice_key": "demo_cod", "confirm": True}).status_code == 409
+    assert client.post(f"/api/squads/{sid}/payments/{ic}/verify", headers=a, json={"received": True}).status_code == 200  # cash received
     assert client.post(f"/api/squads/{sid}/checkout/demo/place", headers=b, json={"choice_key": "demo_cod", "confirm": True}).status_code == 403
     assert client.post(f"/api/squads/{sid}/checkout/demo/place", headers=a, json={"choice_key": "demo_cod", "confirm": False}).status_code == 428
     order = client.post(f"/api/squads/{sid}/checkout/demo/place", headers=a, json={"choice_key": "demo_cod", "confirm": True}).json()
     assert order["isSimulated"] is True
     assert client.post(f"/api/squads/{sid}/checkout/demo/place", headers=a, json={"choice_key": "demo_cod", "confirm": True}).status_code == 409
 
-    # settlements: member marks paid, organizer confirms
-    sett = client.get(f"/api/squads/{sid}/settlements", headers=b).json()
-    assert client.post(f"/api/squads/{sid}/settlements/me/mark-paid", headers=b, json={"note": "UPI"}).status_code == 200
-    assert client.post(f"/api/squads/{sid}/settlements/{ib}/confirm", headers=c).status_code == 403
-    assert client.post(f"/api/squads/{sid}/settlements/{ib}/confirm", headers=a).status_code == 200
+    # receipts stay visible after the order; there is no post-order settlement to chase
+    paid = client.get(f"/api/squads/{sid}/payments", headers=b).json()
+    assert all(m["status"] in ("paid", "organizer") for m in paid["members"])
+    assert client.get(f"/api/squads/{sid}/settlements", headers=b).json()["items"] == []
     acts = client.get(f"/api/squads/{sid}/activity", headers=c).json()
     assert len(acts) > 5
 

@@ -8,6 +8,7 @@ import { cx } from "@/lib/format";
 import { useRealtime } from "@/lib/realtime";
 import { useMe } from "@/lib/useMe";
 import type { Notification, PersonalCart } from "@/lib/types";
+import { PoweredBySwiggy } from "@/components/brand";
 import { Avatar, Toaster } from "@/components/ui";
 import "@fontsource-variable/outfit";
 import "@fontsource-variable/inter";
@@ -145,6 +146,10 @@ export default function Layout() {
       <main className="mx-auto max-w-6xl px-4 py-6">
         <Outlet />
       </main>
+      <footer className="mx-auto flex max-w-6xl flex-col items-center gap-1 border-t border-cp-border px-4 py-6 text-center">
+        <PoweredBySwiggy />
+        <p className="text-[11px] text-cp-muted">CamPal is an independent campus ordering platform and is not owned or operated by Swiggy.</p>
+      </footer>
 
       <nav className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 border-t border-cp-border bg-cp-white sm:hidden">
         {NAV.map((n) => (

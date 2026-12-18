@@ -94,16 +94,19 @@ def main() -> None:
     assert sum(m["total"] for m in shares) == total, "allocations must reconcile exactly"
     print(f"    estimate total {total} paise, shares {[m['total'] for m in shares]}")
 
-    call("POST", f"/api/squads/{sid}/bill/approve-estimate", aditi)
+    call("POST", f"/api/squads/{sid}/bill/approve-estimate", aditi, expect=(200, 409))  # approved at lock
     opts = call("GET", f"/api/squads/{sid}/checkout/demo/options", aditi)
     key = opts["options"][0]["key"]
+    # pay before ordering: blocked until every member's share is verified
+    call("POST", f"/api/squads/{sid}/checkout/demo/place", aditi, json={"choice_key": key, "confirm": True}, expect=409)
+    call("POST", f"/api/squads/{sid}/payments/me/report", priya, json={"reference": "UPI to Aditi"})
+    call("POST", f"/api/squads/{sid}/payments/{ids[1]}/verify", aditi, json={"received": True})
+    call("POST", f"/api/squads/{sid}/payments/{ids[2]}/verify", aditi, json={"received": True})  # Rahul paid cash
+    pay = call("GET", f"/api/squads/{sid}/payments", rahul)
+    assert pay["summary"]["ready"], pay["summary"]
     call("POST", f"/api/squads/{sid}/checkout/demo/place", aditi, json={"choice_key": key, "confirm": False}, expect=(400, 422, 428))
     order = call("POST", f"/api/squads/{sid}/checkout/demo/place", aditi, json={"choice_key": key, "confirm": True})
-    assert order.get("isSimulated") or order.get("order", {}).get("isSimulated"), "demo order must be labelled simulated"
-
-    sett = call("GET", f"/api/squads/{sid}/settlements", priya)
-    call("POST", f"/api/squads/{sid}/settlements/me/mark-paid", priya, json={"note": "UPI to Aditi"})
-    call("POST", f"/api/squads/{sid}/settlements/{ids[1]}/confirm", aditi)
+    assert order.get("isSimulated") or order.get("order", {}).get("isSimulated"), "sample-restaurant order must be marked as practice"
     call("GET", f"/api/squads/{sid}/activity", rahul)
     call("GET", "/api/orders", aditi)
     notes = call("GET", "/api/notifications", priya)
@@ -111,7 +114,7 @@ def main() -> None:
     print("\nDEMO squad flow passed.")
 
     # Personal order flow
-    dosa = next(r for r in items if "Dosa" in r["name"])
+    dosa = next((r for r in items if "Dosa" in r["name"]), None) or next(r for r in items if r is not pizza)  # whichever is open now
     dmenu = call("GET", f"/api/restaurants/demo/{dosa['id']}/menu", rahul)
     ditem = next(i for cat in dmenu["categories"] for i in cat["items"]
                  if not (i.get("customizations") or {}).get("variantsV2") and not (i.get("customizations") or {}).get("addons"))

@@ -11,6 +11,7 @@ import { useCampuses, useMe } from "@/lib/useMe";
 import { AVATARS } from "@/lib/avatars";
 import type { Notification, SwiggyCart, SwiggyStatus } from "@/lib/types";
 import { Avatar, ConfirmDialog, Empty, ErrorBox, Field, Modal, Notice, PageLoader, Spinner } from "@/components/ui";
+import { PoweredBySwiggy, SwiggyLogo } from "@/components/brand";
 import { useAuth } from "@/store/auth";
 import { toast } from "@/store/toast";
 
@@ -121,9 +122,8 @@ export function ProfilePage() {
           <input className="input" inputMode="numeric" {...register("phone")} />
         </Field>
         <Field label="Or use an image URL" error={formState.errors.avatarUrl?.message} hint="Optional. Leave as is to keep the avatar picked above."><input className="input" {...register("avatarUrl")} /></Field>
-        <Field label="Campus">
+        <Field label="Campus" hint="CamPal is currently available at SRM Institute of Science and Technology only.">
           <select className="input" {...register("campusId")}>
-            <option value="">No campus</option>
             {campuses.data?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         </Field>
@@ -277,10 +277,11 @@ export function SwiggySettingsPage() {
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <div>
-        <h1 className="text-2xl font-extrabold tracking-tight">Swiggy connection</h1>
+        <h1 className="flex items-center gap-2 text-2xl font-extrabold tracking-tight"><SwiggyLogo className="h-8" /> Swiggy connection</h1>
         <p className="text-sm text-muted">CamPal uses Swiggy's official Food MCP server ({s!.endpoint}). You sign in on Swiggy's own page with your phone and OTP; CamPal never sees your Swiggy password, and your Swiggy tokens stay encrypted on the CamPal server.</p>
       </div>
-      {!s!.enabled && <Notice tone="warn">The Swiggy integration is disabled on this server (SWIGGY_ENABLED=false). Demo mode still works.</Notice>}
+      <PoweredBySwiggy />
+      {!s!.enabled && <Notice tone="warn">The Swiggy integration is turned off on this server, so Swiggy restaurants and ordering aren't available right now.</Notice>}
 
       <section className="card space-y-4 p-5">
         <div className="flex items-center gap-3">

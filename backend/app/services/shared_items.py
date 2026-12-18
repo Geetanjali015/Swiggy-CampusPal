@@ -13,6 +13,7 @@ Rules:
 from __future__ import annotations
 
 from fastapi import HTTPException
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.integrations.swiggy_mcp.food_service import SelectionError, describe_selection, price_selection
@@ -94,11 +95,38 @@ def _recompute_agreement(room: SharedItemRoom) -> None:
     room.status = "agreed" if agreed else "open"
 
 
+def _source_line(db: Session, squad: Squad, creator: User, item_ref: str, source_cart_item_id: int | None,
+                 before=None) -> SquadCartItem | None:
+    """The creator's own (individual) cart line for this dish, if any. Sharing a
+    dish you already added converts that line instead of adding a second copy."""
+    if source_cart_item_id is not None:
+        line = db.get(SquadCartItem, source_cart_item_id)
+        if line is None or line.squad_id != squad.id or line.user_id != creator.id:
+            raise HTTPException(422, "That cart line is not yours")
+        if line.shared_room_id or str(line.item_ref) != str(item_ref):
+            raise HTTPException(422, "That cart line can't be shared as this item")
+        return line
+    q = (select(SquadCartItem)
+         .where(SquadCartItem.squad_id == squad.id, SquadCartItem.user_id == creator.id,
+                SquadCartItem.item_ref == str(item_ref), SquadCartItem.shared_room_id.is_(None))
+         .order_by(SquadCartItem.id.desc()))
+    if before is not None:
+        q = q.where(SquadCartItem.created_at <= before)
+    return db.scalars(q).first()
+
+
 def create_room(
     db: Session, squad: Squad, creator: User, item: dict, *, quantity: int, invitee_ids: list[int],
-    split_method: str, total_units: int | None, note: str | None,
+    split_method: str, total_units: int | None, note: str | None, source_cart_item_id: int | None = None,
 ) -> SharedItemRoom:
     ensure_cart_editable(squad)
+    source = _source_line(db, squad, creator, item["id"], source_cart_item_id)
+    if source is not None:
+        busy = db.scalar(select(SharedItemRoom.id).where(
+            SharedItemRoom.squad_id == squad.id, SharedItemRoom.source_cart_item_id == source.id,
+            SharedItemRoom.status.in_(["open", "agreed"])))
+        if busy:
+            raise HTTPException(409, "You're already sharing this dish. Open it in Shared items.")
     if split_method not in SPLIT_METHODS:
         raise HTTPException(422, "Unknown split method")
     if not item.get("inStock", True):
@@ -113,6 +141,7 @@ def create_room(
         squad_id=squad.id, creator_id=creator.id, item_ref=item["id"], item_name=item["name"], item_snapshot=item,
         quantity=max(1, quantity), split_method=split_method, total_units=total_units, note=note,
         proposal={"selection": None, "_valid": False}, proposal_version=1, proposal_by=creator.id,
+        source_cart_item_id=source.id if source else None,
     )
     # A plain item (no customizations) has a valid default configuration.
     try:
@@ -238,6 +267,8 @@ def add_to_cart(db: Session, squad: Squad, room: SharedItemRoom, user: User) -> 
         raise HTTPException(409, "Everyone must confirm the same configuration first")
     _require_joined(room, user)
     unit, canonical = _validate_selection(room, (room.proposal.get("selection") or {}) | {})
+    if room.cart_item_id and db.get(SquadCartItem, room.cart_item_id):
+        raise HTTPException(409, "This shared item is already in the cart")
     item = SquadCartItem(
         squad_id=squad.id, user_id=room.creator_id, item_ref=room.item_ref, name=room.item_name,
         is_veg=room.item_snapshot.get("isVeg"), unit_price_paise=unit, quantity=room.quantity,
@@ -247,6 +278,15 @@ def add_to_cart(db: Session, squad: Squad, room: SharedItemRoom, user: User) -> 
     db.flush()
     room.cart_item_id = item.id
     room.status = "added"
+    # One dish, counted once: the creator's own line for it becomes the shared line.
+    source = (db.get(SquadCartItem, room.source_cart_item_id) if room.source_cart_item_id
+              else _source_line(db, squad, room.creator, room.item_ref, None, before=room.created_at))
+    if source is not None and source.user_id == room.creator_id and not source.shared_room_id and source.squad_id == squad.id:
+        room.source_cart_item_id = source.id
+        if source.quantity > room.quantity:
+            source.quantity -= room.quantity
+        else:
+            db.delete(source)
     log_activity(db, squad, user, "shared_added", f"Shared {room.item_name} was added to the squad cart", {"roomId": room.id})
     db.commit()
     publish_squad(squad.id, "shared", "cart", "activity", "bill")
@@ -262,6 +302,10 @@ def cancel(db: Session, squad: Squad, room: SharedItemRoom, user: User) -> None:
         ensure_cart_editable(squad)
         item = db.get(SquadCartItem, room.cart_item_id) if room.cart_item_id else None
         if item:
+            if room.source_cart_item_id:  # give the creator back the dish they had before sharing it
+                db.add(SquadCartItem(
+                    squad_id=squad.id, user_id=room.creator_id, item_ref=item.item_ref, name=item.name, is_veg=item.is_veg,
+                    unit_price_paise=item.unit_price_paise, quantity=item.quantity, customizations=item.customizations))
             db.delete(item)
     room.status = "cancelled"
     log_activity(db, squad, user, "shared_cancelled",
@@ -282,9 +326,23 @@ def room_dict(room: SharedItemRoom, viewer_id: int) -> dict:
             shares = split_by_weights(total, w)
         except AllocationError:
             shares = {}
+    required = [p for p in room.participants if p.status in ("joined", "invited")]
+    confirmed = [p for p in joined if p.confirmed_version == room.proposal_version]
+    if room.status == "cancelled":
+        confirmation = "cancelled"
+    elif room.status in ("agreed", "added"):
+        confirmation = "everyone_confirmed"
+    elif not confirmed:
+        confirmation = "awaiting"
+    else:
+        confirmation = "partial"
     return {
         "id": room.id,
         "status": room.status,
+        "confirmedCount": len(confirmed) if room.status not in ("agreed", "added") else len(required),
+        "requiredCount": len(required),
+        "confirmationStatus": confirmation,
+        "sourceCartItemId": room.source_cart_item_id,
         "item": room.item_snapshot,
         "itemName": room.item_name,
         "quantity": room.quantity,
