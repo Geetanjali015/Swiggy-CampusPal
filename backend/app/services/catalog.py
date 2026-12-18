@@ -99,11 +99,17 @@ def search_restaurants(
 ) -> list[dict]:
     stmt = select(Restaurant)
     if q:
+        # Match restaurant name, dish name or cuisine, then apply the filters
+        # below to every match (cuisine matches used to bypass them).
         like = f"%{q.lower()}%"
+        ql = q.lower()
         dish_rest = select(MenuItem.restaurant_id).where(MenuItem.name.ilike(like))
-        stmt = stmt.where(or_(Restaurant.name.ilike(like), Restaurant.id.in_(dish_rest)))
-    if veg:
+        cuisine_ids = [r.id for r in db.scalars(select(Restaurant)) if any(ql in c.lower() for c in r.cuisines or [])]
+        stmt = stmt.where(or_(Restaurant.name.ilike(like), Restaurant.id.in_(dish_rest), Restaurant.id.in_(cuisine_ids)))
+    if veg is True:
         stmt = stmt.where(Restaurant.is_veg_only.is_(True))
+    elif veg is False:  # explicit non-veg filter
+        stmt = stmt.where(Restaurant.is_veg_only.is_not(True))
     if min_rating:
         stmt = stmt.where(Restaurant.rating >= min_rating)
     if max_delivery:
@@ -117,10 +123,6 @@ def search_restaurants(
     rows = list(db.scalars(stmt))
     if cuisine:
         rows = [r for r in rows if any(cuisine.lower() == c.lower() for c in r.cuisines or [])]
-    if q:  # also match cuisines
-        ql = q.lower()
-        extra = [r for r in db.scalars(select(Restaurant)) if any(ql in c.lower() for c in r.cuisines or []) and r not in rows]
-        rows += extra
     key = {
         "rating": lambda r: -r.rating,
         "delivery": lambda r: r.delivery_minutes,

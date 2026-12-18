@@ -4,15 +4,16 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Check, CheckCircle2, Clock, CreditCard, RefreshCw, Tag, Wallet } from "lucide-react";
 import { api, ApiError, errorMessage, post } from "@/lib/api";
 import { cx, dateTime, rupees } from "@/lib/format";
-import type { Bill, BillSnapshot, Order, PaymentOptions, Settlements, SwiggyCart } from "@/lib/types";
-import { ConfirmDialog, Empty, ErrorBox, Notice, PageLoader, SimulatedBadge, SourceBadge, Spinner } from "@/components/ui";
+import type { Bill, BillSnapshot, Order, PaymentOptions, Settlements, Squad, SwiggyCart } from "@/lib/types";
+import { Avatar, ConfirmDialog, Empty, ErrorBox, Notice, PageLoader, SimulatedBadge, SourceBadge, Spinner } from "@/components/ui";
 import { useAuth } from "@/store/auth";
 import { toast } from "@/store/toast";
 import { useSquad } from "./SquadLayout";
 
 // ------------------------------------------------------------------ bill
 
-export function BillTable({ snap, highlight }: { snap: BillSnapshot; highlight?: number }) {
+export function BillTable({ snap, highlight, people }: { snap: BillSnapshot; highlight?: number; people?: Squad["members"] }) {
+  const avatarOf = (id: number) => people?.find((p) => p.id === id)?.avatarUrl ?? null;
   const ch = snap.charges;
   return (
     <div className="space-y-4">
@@ -31,7 +32,7 @@ export function BillTable({ snap, highlight }: { snap: BillSnapshot; highlight?:
             {snap.members.map((m) => (
               <tr key={m.userId} className={cx("border-b border-line align-top last:border-0", m.userId === highlight && "bg-brand-50/60")}>
                 <td className="py-2.5">
-                  <p className="font-semibold">{m.name}</p>
+                  <p className="flex items-center gap-2 font-semibold">{people && <Avatar name={m.name} url={avatarOf(m.userId)} size={24} />}{m.name}</p>
                   <ul className="mt-0.5 space-y-0.5 text-xs text-muted">
                     {m.lines.map((l, i) => (
                       <li key={i}>
@@ -103,7 +104,7 @@ export function SquadBillPage() {
         <Notice tone="info">This is an estimate from menu prices. Real taxes, fees and offers come from Swiggy when the organizer syncs the cart at checkout.</Notice>
       )}
       <Differences snap={current} />
-      <div className="card p-5"><BillTable snap={current} highlight={me?.id} /></div>
+      <div className="card p-5"><BillTable snap={current} highlight={me?.id} people={s.members} /></div>
       {b.final && b.actual && b.final.total !== b.actual.total && (
         <Notice tone="warn">Swiggy charged {rupees(b.final.total)}; the approved bill was {rupees(b.actual.total)}. The final split above uses the charged amount.</Notice>
       )}
@@ -185,9 +186,9 @@ function DemoCheckout() {
       <Notice tone="demo">Demo checkout: this simulates an order. No food is ordered and no money moves.</Notice>
       <section className="card space-y-4 p-5">
         <div className="flex items-center justify-between"><h2 className="section-title">1. Review the bill</h2>{approved && <CheckCircle2 className="h-5 w-5 text-veg" />}</div>
-        {b.estimate && <BillTable snap={approved || b.estimate} />}
+        {b.estimate && <BillTable snap={approved || b.estimate} people={s.members} />}
         {!approved && (
-          <button className="btn-dark w-full" disabled={approve.isPending} onClick={() => approve.mutate()}>
+          <button className="btn-primary w-full" disabled={approve.isPending} onClick={() => approve.mutate()}>
             {approve.isPending && <Spinner className="h-4 w-4 text-white" />} I've reviewed this — approve the split
           </button>
         )}
@@ -297,7 +298,7 @@ function SwiggyCheckout() {
       {unknown && (
         <Notice tone="warn">
           <p className="font-semibold">{unknown}</p>
-          <p>CampusBite will not retry automatically. Open the Swiggy app and check recent orders before doing anything else.</p>
+          <p>CamPal will not retry automatically. Open the Swiggy app and check recent orders before doing anything else.</p>
         </Notice>
       )}
 
@@ -349,14 +350,14 @@ function SwiggyCheckout() {
         <section className="card space-y-4 p-5">
           <div className="flex items-center justify-between"><h2 className="section-title">2. Review the real split</h2>{actual.approvedAt && <CheckCircle2 className="h-5 w-5 text-veg" />}</div>
           <Differences snap={actual} />
-          <BillTable snap={actual} />
+          <BillTable snap={actual} people={s.members} />
           {overCap && (
             <Notice tone="warn">
               <AlertTriangle className="inline h-4 w-4" /> This order is {rupees(actual.total)}, above Swiggy's ₹{cap / 100} limit for orders placed through the Builders Club MCP. Remove items (unlock the cart) or place the order in the official Swiggy app.
             </Notice>
           )}
           {!actual.approvedAt && actual.snapshotId && (
-            <button className="btn-dark w-full" disabled={approve.isPending || overCap} onClick={() => approve.mutate(actual.snapshotId!)}>
+            <button className="btn-primary w-full" disabled={approve.isPending || overCap} onClick={() => approve.mutate(actual.snapshotId!)}>
               Approve this split ({rupees(actual.total)})
             </button>
           )}
@@ -383,7 +384,7 @@ function SwiggyCheckout() {
       <ConfirmDialog open={confirming} title="Place this real Swiggy order?" confirmLabel="Place order" busy={place.isPending} onClose={() => !place.isPending && setConfirming(false)} onConfirm={() => place.mutate()}>
         <p><b>{s.restaurant.name}</b> · {rupees(actual?.total)} · {payOpts.data?.options.find((o) => o.key === choice)?.label}</p>
         <p>Delivering to {s.swiggyAddressLabel}. This places a real order on your Swiggy account{payOpts.data?.options.find((o) => o.key === choice)?.kind?.startsWith("upi") ? "; you'll complete the UPI payment next" : ""}.</p>
-        <p className="text-muted">The order is sent once. If the connection drops, CampusBite will not resend it.</p>
+        <p className="text-muted">The order is sent once. If the connection drops, CamPal will not resend it.</p>
       </ConfirmDialog>
     </div>
   );
@@ -447,13 +448,14 @@ export function SquadSettlementPage() {
         <ul className="divide-y divide-line">
           {d.items.map((i) => (
             <li key={i.userId} className="flex flex-wrap items-center gap-3 py-3">
+              <Avatar name={i.name} url={s.members.find((m) => m.id === i.userId)?.avatarUrl} size={36} />
               <div className="min-w-0 flex-1">
                 <p className="font-semibold">{i.name}{i.userId === me?.id ? " (you)" : ""}</p>
                 <p className="text-xs text-muted">{SETTLE_LABEL[i.status]}{i.note ? ` · “${i.note}”` : ""}{i.confirmedAt ? ` · ${dateTime(i.confirmedAt)}` : ""}</p>
               </div>
               <span className="font-bold">{rupees(i.amount)}</span>
               {d.isOrganizer && i.status !== "organizer_self" && i.status !== "confirmed" && (
-                <button className="btn-dark btn-sm" disabled={act.isPending} onClick={() => act.mutate({ path: `${i.userId}/confirm` })}>Confirm received</button>
+                <button className="btn-primary btn-sm" disabled={act.isPending} onClick={() => act.mutate({ path: `${i.userId}/confirm` })}>Confirm received</button>
               )}
               {d.isOrganizer && i.status === "confirmed" && (
                 <button className="btn-ghost btn-sm" disabled={act.isPending} onClick={() => act.mutate({ path: `${i.userId}/reopen` })}>Reopen</button>

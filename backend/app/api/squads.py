@@ -430,7 +430,7 @@ def activity(squad_id: int, user: User = Depends(get_current_user), db: Session 
     squad, _ = svc.require_member(db, squad_id, user)
     rows = db.scalars(select(ActivityEvent).where(ActivityEvent.squad_id == squad.id).order_by(ActivityEvent.id.desc()).limit(100))
     return [{"id": e.id, "type": e.type, "message": e.message, "data": e.data, "createdAt": iso(e.created_at),
-             "actor": {"id": e.actor.id, "name": e.actor.name} if e.actor else None} for e in rows]
+             "actor": {"id": e.actor.id, "name": e.actor.name, "avatarUrl": e.actor.avatar_url} if e.actor else None} for e in rows]
 
 
 @router.get("/squads/{squad_id}/messages")
@@ -714,7 +714,7 @@ def settlements(squad_id: int, user: User = Depends(get_current_user), db: Sessi
     total = sum(r.amount_paise for r in rows)
     collected = sum(r.amount_paise for r in rows if r.status in ("confirmed", "organizer_self"))
     return {
-        "notice": "CampusBite does not move money. Members repay the organizer outside the app (e.g. UPI); "
+        "notice": "CamPal does not move money. Members repay the organizer outside the app (e.g. UPI); "
                   "these statuses are what members and the organizer report.",
         "simulatedOrder": squad.restaurant_source == "demo",
         "total": total,

@@ -2,9 +2,10 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Lock, Minus, Plus, ShoppingBag, Trash2, Users } from "lucide-react";
 import { api, del, errorMessage, patch } from "@/lib/api";
-import { rupees } from "@/lib/format";
+import { cx, rupees } from "@/lib/format";
+import { useFlip, useFreshIds } from "@/lib/motion";
 import type { CartItem, SquadCart } from "@/lib/types";
-import { Avatar, Empty, ErrorBox, Notice, PageLoader, VegMark } from "@/components/ui";
+import { Avatar, Bump, Empty, ErrorBox, Notice, PageLoader, VegMark } from "@/components/ui";
 import { describeSelection } from "@/components/menu";
 import { toast } from "@/store/toast";
 import { useSquad } from "./SquadLayout";
@@ -25,6 +26,9 @@ export default function SquadCartPage() {
     onError: (e) => toast.error(errorMessage(e)),
   });
 
+  const ids = cart.data?.items.map((i) => i.id);
+  const fresh = useFreshIds(ids);
+  const register = useFlip(ids);
   if (cart.isLoading) return <PageLoader />;
   if (cart.error) return <ErrorBox error={cart.error} onRetry={() => cart.refetch()} />;
   const c = cart.data!;
@@ -62,7 +66,7 @@ export default function SquadCartPage() {
             </div>
             <ul className="divide-y divide-line">
               {g.items.map((it) => (
-                <li key={it.id} className="flex items-start gap-3 py-3">
+                <li key={it.id} ref={register(it.id)} className={cx("flex items-start gap-3 py-3", fresh.has(it.id) && "cp-enter")}>
                   <VegMark veg={it.isVeg} />
                   <div className="min-w-0 flex-1">
                     <p className="font-medium">{it.name}</p>
@@ -78,15 +82,15 @@ export default function SquadCartPage() {
                     <div className="flex items-center gap-1">
                       <div className="flex items-center rounded-lg border border-line">
                         <button className="p-1.5" disabled={busy || it.quantity <= 1} onClick={() => setQty.mutate({ id: it.id, quantity: it.quantity - 1 })} aria-label="Decrease"><Minus className="h-3.5 w-3.5" /></button>
-                        <span className="w-6 text-center text-sm font-bold">{it.quantity}</span>
+                        <span className="w-6 text-center text-sm font-bold"><Bump value={it.quantity}>{it.quantity}</Bump></span>
                         <button className="p-1.5" disabled={busy || it.quantity >= 20} onClick={() => setQty.mutate({ id: it.id, quantity: it.quantity + 1 })} aria-label="Increase"><Plus className="h-3.5 w-3.5" /></button>
                       </div>
                       <button className="rounded-lg p-1.5 text-muted hover:bg-red-50 hover:text-red-600" disabled={busy} onClick={() => remove.mutate(it.id)} aria-label="Remove"><Trash2 className="h-4 w-4" /></button>
                     </div>
                   ) : (
-                    <span className="text-sm text-muted">×{it.quantity}</span>
+                    <span className="text-sm text-muted">×<Bump value={it.quantity}>{it.quantity}</Bump></span>
                   )}
-                  <span className="w-20 text-right text-sm font-semibold">{rupees(it.subtotal)}</span>
+                  <span className="w-20 text-right text-sm font-semibold"><Bump value={it.subtotal}>{rupees(it.subtotal)}</Bump></span>
                 </li>
               ))}
             </ul>
@@ -98,11 +102,11 @@ export default function SquadCartPage() {
           <h2 className="section-title mb-3">Who pays what (so far)</h2>
           <ul className="space-y-2 text-sm">
             {c.memberShares.map((m) => (
-              <li key={m.userId} className="flex justify-between"><span>{m.name}</span><span className="font-semibold">{rupees(m.total)}</span></li>
+              <li key={m.userId} className="flex justify-between"><span>{m.name}</span><Bump value={m.total} className="font-semibold">{rupees(m.total)}</Bump></li>
             ))}
           </ul>
           <div className="mt-3 flex justify-between border-t border-line pt-3 font-bold">
-            <span>Items total</span><span>{rupees(c.itemTotal)}</span>
+            <span>Items total</span><Bump value={c.itemTotal}>{rupees(c.itemTotal)}</Bump>
           </div>
           <p className="mt-2 text-xs text-muted">
             {s.restaurant.source === "demo"

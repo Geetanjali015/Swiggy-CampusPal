@@ -1,18 +1,66 @@
-# CampusPal
+# CamPal
 
-Group food ordering for college campuses, built for **Swiggy Food for Thought 2.0**.
+**Your Campus. Your Pals. Your Plates.** Group food ordering for college campuses, built for **Swiggy Food for Thought 2.0**.
 
 A hostel floor or lab group forms a **squad**. Each person adds their own food to a shared cart. People can also agree on shared dishes (one large pizza, one family biryani) with an explicit split. The organizer then places **one real Swiggy order**, and everyone sees exactly what they owe, to the paisa.
 
 - **Squad orders**: invite link, QR code or 6-letter code; join and order deadlines; organizer and member roles; private squads; a realtime dashboard.
-- **Collaborative cart**: you can only edit your own items. When the organizer locks the cart, CampusBite stores a snapshot that can't be changed.
+- **Collaborative cart**: you can only edit your own items. When the organizer locks the cart, CamPal stores a snapshot that can't be changed.
 - **Shared item rooms**: participants state preferences, someone proposes one exact version and a split (equal, percentage or portions), and everyone must confirm the *same* version. Nobody's choice is ever overwritten silently.
 - **Bill allocation engine**: works in integer paise. Taxes, fees and discounts are split in proportion to each person's items, and rounding is deterministic, so the shares always add up exactly to the total. The organizer reviews any difference between the estimate and Swiggy's actual totals.
-- **Settlement tracking**: a member marks their share as paid and the organizer confirms. CampusBite never moves money.
-- **Personal ordering**, order tracking, history, reorder, notifications (non-essential ones can be muted), squad chat and activity feed, and a small admin area.
+- **Settlement tracking**: a member marks their share as paid and the organizer confirms. CamPal never moves money.
+- **Personal ordering**, order tracking, history, reorder, notifications (non-essential ones can be muted), squad chat and a live activity feed, and a small admin area.
 - **Official Swiggy Food MCP integration**: all 20 documented tools, OAuth 2.1 + PKCE, and tokens kept on the server only. See [`docs/SWIGGY_MCP_TOOL_AUDIT.md`](docs/SWIGGY_MCP_TOOL_AUDIT.md).
 
 There are no AI features, chatbots or recommendations.
+
+Built by **Moukthika** and **Geetanjali**, final-year B.Tech students from SRM Institute of Science and Technology.
+
+## What's in the app
+
+### Public homepage and sign-in
+
+Visitors who aren't signed in see the CamPal homepage at `/` (it is also always available at `/welcome`):
+
+- a sticky navigation bar with the CamPal logo, section links that highlight as you scroll, and a mobile menu
+- a hero section, an orange brand strip, **How it works**, **Features**, **Our Team** (the founders), a **Powered by Swiggy** showcase, an animated **Our values** section (a line traces each value card as it scrolls into view), a final call to action and a footer with Privacy, Terms and Contact dialogs
+
+**Sign In** and **Get Started** open the existing sign-in and sign-up pages in a drawer that slides in from the right, over the homepage, so visitors never lose their place. The drawer closes with Escape, the backdrop or the close button, keeps keyboard focus inside while open, and returns focus where it was. Opening `/login` directly still shows the full sign-in page. Signed-in users at `/` see their dashboard instead.
+
+### Food discovery (Swiggy-inspired)
+
+- **Navigation**: a white, sticky bar with the logo, Home / Discover / Squads / Orders (the active page is orange and underlined), and cart, notifications and profile on the right. On phones a bottom bar is used.
+- **Order your favourite food**: a horizontal rail of round food photos (Biryani, Pizza, Burgers, Dosa, South Indian, Momos, Chinese, Rolls, North Indian, Thali, Pasta, Fried Rice, Desserts, Coffee) with arrow buttons. It scrolls sideways on phones.
+- **Category pages** (for example `/discover?category=pizza`): a large heading and description, quick links to other categories, and filter pills that all work: **Filter** (a dialog with every option), **Sort By**, **Delivery Time**, **Ratings 4.0+**, **Veg / Non-Veg**, **Cost For Two**, **Offers**, **Pure Veg** and **Fast Delivery**. Selected pills turn orange. Results appear under **Restaurants to explore** as large image cards with the rating, delivery time, cuisines, area and cost for two, and any offer.
+- **Restaurant page**: the name and delivery time, a wide banner, and an information card (rating and rating count, cost for two, cuisines, location, open or closed, offer). Below that is a **Search for dishes** bar that filters the menu as you type, **Veg / Non-Veg / Bestseller** pills, and the dish list.
+- **Dishes**: name, price, veg mark, description and photo, with an orange **ADD** button. After adding, it turns into a **− quantity +** control, and a cart bar appears at the bottom of the screen.
+- In Swiggy mode the filter pills come from Swiggy's own `availableFilters` and sort options.
+
+### The squad experience
+
+- **One colour palette**: every squad page (overview, cart, shared items, bill, checkout, settle up, chat and activity, invite, creating and joining a squad, and squad dialogs) uses the same orange, neutral and typography system as the discovery pages. The active squad tab has an orange underline that slides between tabs.
+- **Sharing a dish**: on a squad's menu, once a dish is in your cart, **✨ Share with your squad ✨** appears beside its name. It opens the existing shared-item workflow (preferences, proposals, split, confirmation of the exact same version). It isn't shown for dishes you haven't added, and it disappears if you remove the dish.
+- **Shared Items page**: shows the shared items, or an empty state ("No shared items yet") when there are none. New shared items appear there automatically.
+- **Squad indicators on the menu**: dishes show **In squad cart** and **Also picked by …** so you can see what others are ordering.
+- **Live activity**: when a member adds an item, the event arrives over the existing realtime connection and slides into the top of the activity feed with a short highlight; older entries glide down. Each event animates once and is never duplicated. Every entry shows the member's avatar, name and time.
+- **Avatars**: each user can choose one of 12 food-character avatars on their profile page. The choice is saved to their account and appears in the navigation bar, member lists, the squad cart, chat, the activity feed, shared items, the bill and settle up.
+- **Small animations**: buttons press in slightly, cart totals pulse when they change, new cart rows and shared items slide in, confirmations pop in, and tabs fade in. All animations are turned off when the system's *reduce motion* setting is on.
+
+### Design system
+
+| Token | Colour | Used for |
+|---|---|---|
+| CamPal orange | `#FD5201` | primary buttons, active states, accents |
+| Supporting orange | `#FF6A1A` | hover on primary buttons |
+| Light orange | `#FFF0E8` | subtle highlights, selected pills |
+| Warm cream | `#FFF7F0` / `#FEF6F0` | background accents, info notices |
+| Peach | `#FFE0CC` / `#FBC8A9` | secondary accents, borders |
+| Primary text | `#282C3F` | headings and body text |
+| Secondary text | `#686B78` | metadata and descriptions |
+| Background | `#FEFEFD` / `#F8F8F8` | page and secondary backgrounds |
+| Borders | `#ECECEC` | cards and separators |
+
+Headings use **Outfit** and body text uses **Inter** (bundled with `@fontsource-variable`). The sign-in pages keep their original look.
 
 ## Demo mode vs. Swiggy mode
 
@@ -22,7 +70,7 @@ There are no AI features, chatbots or recommendations.
 | Checkout | **Simulated**; no food is ordered and no money moves | A real order on the organizer's own Swiggy account |
 | Needs | Nothing | Each user connects Swiggy (phone + OTP on Swiggy's page) |
 
-The two modes are never mixed. If a live Swiggy call fails, the error is shown, with the tool name and Swiggy's message. CampusBite never quietly falls back to demo data.
+The two modes are never mixed. If a live Swiggy call fails, the error is shown, with the tool name and Swiggy's message. CamPal never quietly falls back to demo data.
 
 ## Run it locally (Windows PowerShell)
 
@@ -44,6 +92,8 @@ On first start, the database is seeded with demo campuses, restaurants and users
 
 If PowerShell blocks `Activate.ps1`, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once, or call `.\.venv\Scripts\python.exe` directly.
 
+If a code change doesn't seem to take effect, stop the backend (Ctrl+C) and start it again; on Windows the `--reload` watcher occasionally gets stuck.
+
 ### 2. Frontend (Vite + React, port 5173)
 
 ```powershell
@@ -56,7 +106,7 @@ Open http://localhost:5173. The dev server proxies `/api` and `/ws` to the backe
 
 ### Demo accounts
 
-Every demo account's password is `campusbite123`, and the login page has one-click buttons for them:
+Every demo account's password is `campusbite123`, and the sign-in page has one-click buttons for them:
 
 | Account | Role |
 |---|---|
@@ -70,28 +120,31 @@ To act as two squad members at once, use two browser profiles (or one normal win
 
 ### A 5-minute walkthrough
 
-1. Sign in as **Aditi**, click **Start a squad**, pick *Crust & Co. Pizzeria*, and create the squad. You'll see the invite QR code and code.
-2. In a private window, sign in as **Priya** and click **Join with code**.
-3. Both of you add food. Priya taps **Share with squad** on a pizza and invites Aditi.
-4. In the shared room, Aditi joins and proposes *Large, 60/40*. Priya states a different preference. The disagreement is shown, but nothing changes until Priya confirms. Once she confirms, anyone in the room can add it to the cart.
-5. Aditi locks the cart and opens **Checkout**: she reviews the split, approves it, and places a *simulated* order.
-6. Priya marks her share as paid under **Settle up**, and Aditi confirms it.
+1. Open http://localhost:5173 to see the homepage, click **Sign In**, and sign in as **Aditi** from the drawer.
+2. Pick a food from **Order your favourite food**, try the filter pills, then open your profile and choose an avatar.
+3. Click **Start a squad**, pick *Crust & Co. Pizzeria*, and create the squad. You'll see the invite QR code and code.
+4. In a private window, sign in as **Priya**, choose an avatar, and click **Join with code**.
+5. Both of you add food. Keep **Chat & activity** open in one window and watch the other person's items slide into the live feed.
+6. Priya adds a pizza, then taps **✨ Share with your squad ✨** beside its name and invites Aditi.
+7. In the shared room, Aditi joins and proposes *Large, 60/40*. Priya states a different preference. The disagreement is shown, but nothing changes until Priya confirms. Once she confirms, anyone in the room can add it to the cart.
+8. Aditi locks the cart and opens **Checkout**: she reviews the split, approves it, and places a *simulated* order.
+9. Priya marks her share as paid under **Settle up**, and Aditi confirms it.
 
 ## Using real Swiggy (Swiggy mode)
 
-1. Sign in, open the account menu, choose **Swiggy connection**, and click **Connect Swiggy**. Swiggy's own page asks for your phone number and OTP. CampusBite never sees them.
+1. Sign in, open the account menu, choose **Swiggy connection**, and click **Connect Swiggy**. Swiggy's own page asks for your phone number and OTP. CamPal never sees them.
 2. Choose a delivery address (or add one; you confirm before anything is saved to Swiggy).
-3. On **Discover**, switch the source to **Swiggy live**, or create a squad with a live restaurant.
-4. At checkout, CampusBite copies the locked cart to your Swiggy cart and reads Swiggy's real bill back. It shows you every difference, recomputes everyone's share, and asks you to approve. Only then can you pick a payment method and confirm the order.
+3. On **Discover**, switch the source to **Swiggy (live)** and pick a category or search, or create a squad with a live restaurant.
+4. At checkout, CamPal copies the locked cart to your Swiggy cart and reads Swiggy's real bill back. It shows you every difference, recomputes everyone's share, and asks you to approve. Only then can you pick a payment method and confirm the order.
 
-Swiggy rules that CampusBite enforces:
+Swiggy rules that CamPal enforces:
 - Orders through the Builders Club MCP are capped at ₹1000. Larger orders must be placed in the Swiggy app.
-- Swiggy carts hold one restaurant at a time. CampusBite asks before replacing your Swiggy cart.
-- `place_food_order` is **never retried**. If the response is lost, CampusBite checks your recent orders and otherwise reports that the outcome is unknown.
+- Swiggy carts hold one restaurant at a time. CamPal asks before replacing your Swiggy cart.
+- `place_food_order` is **never retried**. If the response is lost, CamPal checks your recent orders and otherwise reports that the outcome is unknown.
 - UPI orders are not placed until Swiggy reports that the payment succeeded.
 - Order tracking is refreshed no more often than every 10 seconds.
 
-Swiggy access and refresh tokens are encrypted on the backend (Fernet) and never reach the browser. Logging in to CampusBite and connecting Swiggy are separate.
+Swiggy access and refresh tokens are encrypted on the backend (Fernet) and never reach the browser. Signing in to CamPal and connecting Swiggy are separate.
 
 ## Configuration
 
@@ -131,6 +184,8 @@ cd frontend
 npm run build
 ```
 
+The homepage, discovery pages and squad pages have been checked by hand at desktop (1280 px), tablet (768 px) and mobile (375 px) widths with no sideways scrolling.
+
 ## Project layout
 
 ```
@@ -144,10 +199,41 @@ backend/
   migrations/       Alembic
   tests/            pytest suite (mocked Swiggy)
 frontend/
-  src/pages/        Home, Discover, Restaurant, Squads (+ squad dashboard tabs), Orders, Cart, Account, Admin
-  src/components/   UI kit, layout, menu customiser
-  src/lib/          API client, realtime hook, formatters, types
+  public/
+    images/         Swiggy logo and founder photos used on the homepage
+    avatars/        the 12 selectable food-character avatars (SVG)
+  src/pages/
+    landing/        public homepage, illustrations, values animation
+    squad/          squad dashboard tabs (overview, cart, shared items, bill, checkout, settle up, chat)
+    ...             Home, Discover, Restaurant, Squads, Orders, Cart, Account, Admin
+  src/components/   UI kit, layout, menu and dish rows, discovery rail and filter pills, sign-in drawer
+  src/lib/          API client, realtime hook, motion helpers, avatars, formatters, types
+  src/store/        auth, sign-in drawer and toast state
 docs/
   SWIGGY_MCP_TOOL_AUDIT.md   per-tool audit of the official Swiggy Food MCP
   ARCHITECTURE.md            design, data flow, money rules, live test procedure
 ```
+
+## Changelog
+
+### Squad experience refinements
+- Squad pages use the discovery colour palette and typography; dark navy buttons became orange or neutral, and secondary actions are white with a light border.
+- The active squad tab has a sliding orange underline, and tab content fades in.
+- **Shared Items**: the "Pick an item to share" button was removed; an empty state is shown when nothing is shared yet.
+- **Share with your squad** moved from under the ADD button to beside the dish name, and only appears once the dish is in your cart. The sharing workflow itself is unchanged.
+- The activity feed became **Live activity**: avatars, bold member names, new events sliding in at the top, older events gliding down, no duplicates.
+- Selectable avatars on the profile page, saved to the user's account and shown across the app (including the bill and settle up). Activity events now include the member's avatar.
+- Micro-animations for buttons, cart quantities and totals, shared items, confirmations, empty states and avatars, all respecting *reduce motion*.
+
+### Food discovery redesign
+- New navigation bar, **Order your favourite food** photo rail, category pages with working filter pills and **Restaurants to explore**.
+- Restaurant page with banner, information card, **Search for dishes**, Veg / Non-Veg / Bestseller pills, ADD and − / + controls, and a cart bar.
+- Home page restyled around the food rail, with **Campus favourites** and **Restaurants to explore**.
+- Backend: demo restaurant search now applies every filter to restaurants matched by cuisine, and supports a non-veg-only filter.
+- Fixed the home page being wider than the screen on phones (recent-order badges are stacked).
+
+### Public homepage and branding
+- New public homepage (hero, how it works, features, team, Swiggy showcase, animated values, call to action, footer).
+- Sign-in and sign-up open in a slide-in drawer from the homepage.
+- The product is now called **CamPal** in the interface, page title and API title, using Swiggy's brand colours `#FD5201`, `#FBC8A9` and `#FEFEFD`.
+- **Our Team**: Moukthika and Geetanjali, from SRM Institute of Science and Technology.

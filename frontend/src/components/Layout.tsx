@@ -9,6 +9,8 @@ import { useRealtime } from "@/lib/realtime";
 import { useMe } from "@/lib/useMe";
 import type { Notification, PersonalCart } from "@/lib/types";
 import { Avatar, Toaster } from "@/components/ui";
+import "@fontsource-variable/outfit";
+import "@fontsource-variable/inter";
 
 const NAV = [
   { to: "/", label: "Home", icon: Home, end: true },
@@ -28,7 +30,26 @@ export function Logo({ className = "" }: { className?: string }) {
         </svg>
       </span>
       <span className="text-lg">
-        Campus<span className="text-brand">Bite</span>
+        Cam<span className="text-brand">Pal</span>
+      </span>
+    </Link>
+  );
+}
+
+// App-shell logo in the homepage palette. (Logo above stays as-is: the
+// sign-in pages use it and must not change.)
+function AppLogo() {
+  return (
+    <Link to="/" className="flex items-center gap-2.5 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-cp-orange" aria-label="CamPal home">
+      <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-cp-orange text-cp-white">
+        <svg viewBox="0 0 64 64" className="h-[62%] w-[62%]" fill="currentColor" aria-hidden>
+          <path d="M14 34a18 18 0 0 0 36 0z" />
+          <circle cx="25" cy="20" r="5" />
+          <circle cx="40" cy="18" r="4" />
+        </svg>
+      </span>
+      <span className="font-display text-[22px] font-extrabold tracking-tight text-cp-ink">
+        Cam<span className="text-cp-orange">Pal</span>
       </span>
     </Link>
   );
@@ -56,10 +77,10 @@ export default function Layout() {
   };
 
   return (
-    <div className="min-h-screen pb-20 sm:pb-0">
-      <header className="sticky top-0 z-40 border-b border-line bg-white/90 backdrop-blur">
-        <div className="mx-auto flex h-16 max-w-6xl items-center gap-6 px-4">
-          <Logo />
+    <div className="min-h-screen bg-cp-white pb-20 font-body text-cp-ink sm:pb-0">
+      <header className="sticky top-0 z-40 border-b border-cp-border bg-cp-white shadow-[0_2px_12px_rgba(40,44,63,0.06)]">
+        <div className="mx-auto flex h-[72px] max-w-6xl items-center gap-8 px-4">
+          <AppLogo />
           <nav className="hidden items-center gap-1 sm:flex">
             {NAV.map((n) => (
               <NavLink
@@ -67,7 +88,10 @@ export default function Layout() {
                 to={n.to}
                 end={n.end}
                 className={({ isActive }) =>
-                  cx("rounded-lg px-3 py-2 text-sm font-semibold transition", isActive ? "text-brand" : "text-ink/80 hover:text-brand")
+                  cx(
+                    "relative rounded-lg px-3 py-2 text-[15px] font-medium transition after:absolute after:inset-x-3 after:-bottom-0.5 after:h-0.5 after:rounded-full after:bg-cp-orange after:transition-transform",
+                    isActive ? "text-cp-orange after:scale-x-100" : "text-cp-ink after:scale-x-0 hover:text-cp-orange",
+                  )
                 }
               >
                 {n.label}
@@ -78,7 +102,7 @@ export default function Layout() {
             <Link to="/cart" className="relative rounded-full p-2 hover:bg-black/5" aria-label="Cart">
               <ShoppingBag className="h-5 w-5" />
               {cartCount > 0 && (
-                <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-brand px-1 text-[10px] font-bold text-white">
+                <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-cp-orange px-1 text-[10px] font-bold text-white">
                   {cartCount}
                 </span>
               )}
@@ -122,13 +146,13 @@ export default function Layout() {
         <Outlet />
       </main>
 
-      <nav className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 border-t border-line bg-white sm:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 border-t border-cp-border bg-cp-white sm:hidden">
         {NAV.map((n) => (
           <NavLink
             key={n.to}
             to={n.to}
             end={n.end}
-            className={({ isActive }) => cx("flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-semibold", isActive ? "text-brand" : "text-muted")}
+            className={({ isActive }) => cx("flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-semibold", isActive ? "text-cp-orange" : "text-cp-muted")}
           >
             <n.icon className="h-5 w-5" />
             {n.label}

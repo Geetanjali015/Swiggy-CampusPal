@@ -10,7 +10,7 @@ interface AuthState {
   clear: () => void;
 }
 
-// Only the CampusBite session token lives in the browser. Swiggy OAuth tokens
+// Only the CamPal session token lives in the browser. Swiggy OAuth tokens
 // are stored encrypted on the server and never sent to the frontend.
 export const useAuth = create<AuthState>()(
   persist(

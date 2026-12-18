@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Coffee cup"><title>Coffee cup</title><circle cx="64" cy="64" r="64" fill="#F3ECE4"/>
+    <path d="M52 22 q-6 8 0 14 q6 6 0 14 M66 18 q-6 8 0 14 q6 6 0 14" stroke="#C9B8A6" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+    <path d="M92 64 a14 14 0 1 1 0 26" fill="none" stroke="#FD5201" stroke-width="7"/>
+    <path d="M34 56 H96 L90 100 Q88 108 80 108 H50 Q42 108 40 100 Z" fill="#FD5201"/>
+    <rect x="30" y="50" width="70" height="10" rx="5" fill="#FF8A4C"/>
+    
+  <ellipse cx="55" cy="78" rx="3.24" ry="4.14" fill="#fff"/>
+  <ellipse cx="73" cy="78" rx="3.24" ry="4.14" fill="#fff"/>
+  <circle cx="56.08" cy="76.56" r="1.08" fill="#FD5201"/>
+  <circle cx="74.08" cy="76.56" r="1.08" fill="#FD5201"/>
+  <ellipse cx="47.8" cy="84.3" rx="4.05" ry="2.3400000000000003" fill="#FF7B7B" opacity=".55"/>
+  <ellipse cx="80.2" cy="84.3" rx="4.05" ry="2.3400000000000003" fill="#FF7B7B" opacity=".55"/>
+  <path d="M58.15 84.75 Q64 90.15 69.85 84.75" fill="none" stroke="#fff" stroke-width="2.7" stroke-linecap="round"/></svg>

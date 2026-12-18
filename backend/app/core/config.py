@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     )
 
     # --- App
-    app_name: str = "CampusBite"
+    app_name: str = "CamPal"
     environment: str = "development"
     frontend_url: str = "http://localhost:5173"
     backend_url: str = "http://localhost:8000"

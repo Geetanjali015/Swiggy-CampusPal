@@ -1,4 +1,4 @@
-// Shapes returned by the CampusBite API. Money is always integer paise.
+// Shapes returned by the CamPal API. Money is always integer paise.
 
 export type Source = "demo" | "swiggy";
 
@@ -384,7 +384,7 @@ export interface ActivityEvent {
   message: string;
   data: Record<string, unknown>;
   createdAt: string;
-  actor: { id: number; name: string } | null;
+  actor: { id: number; name: string; avatarUrl?: string | null } | null;
 }
 
 export interface Message {

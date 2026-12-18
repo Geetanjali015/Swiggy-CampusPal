@@ -5,34 +5,49 @@ import { AlertTriangle, ArrowLeft, Check, CheckCircle2, Clock, ShoppingBag, User
 import { api, errorMessage, post } from "@/lib/api";
 import { cx, rupees, timeAgo } from "@/lib/format";
 import type { Selection, SharedRoom } from "@/lib/types";
-import { Avatar, ConfirmDialog, Empty, ErrorBox, Modal, Notice, PageLoader, Spinner, StatusPill } from "@/components/ui";
+import { Avatar, ConfirmDialog, ErrorBox, Modal, Notice, PageLoader, Spinner, StatusPill } from "@/components/ui";
 import { SelectionEditor, defaultSelection, describeSelection, selectionProblem } from "@/components/menu";
 import { useAuth } from "@/store/auth";
 import { toast } from "@/store/toast";
+import { useFreshIds } from "@/lib/motion";
 import { useSquad } from "./SquadLayout";
 
 export function SharedListPage() {
   const { squad: s } = useSquad();
   const rooms = useQuery({ queryKey: ["squad", s.id, "shared"], queryFn: () => api<SharedRoom[]>(`/api/squads/${s.id}/shared`) });
+  const fresh = useFreshIds(rooms.data?.map((r) => r.id));
   if (rooms.isLoading) return <PageLoader />;
   if (rooms.error) return <ErrorBox error={rooms.error} />;
   return (
     <div className="space-y-4">
       <Notice tone="info">
-        Want to split a large pizza or a family biryani? Open the menu and tap <b>Share with squad</b> under an item. Everyone states their preference,
-        someone proposes one exact version and split, and it only goes into the cart once <b>every participant confirms the same version</b>.
+        Want to split a large pizza or a family biryani? Add the dish from the menu, then tap <b>Share with your squad</b> beside its name. Everyone states
+        their preference, someone proposes one exact version and split, and it only goes into the cart once <b>every participant confirms the same version</b>.
       </Notice>
-      {s.status === "open" && (
-        <Link to={`/restaurants/${s.restaurant.source}/${s.restaurant.id}?squad=${s.id}`} className="btn-primary">Pick an item to share</Link>
+      {rooms.data!.length === 0 && (
+        <div className="card flex flex-col items-center px-6 py-14 text-center">
+          <span className="cp-pop flex h-16 w-16 items-center justify-center rounded-full bg-brand-50 text-brand">
+            <Users className="h-8 w-8" />
+          </span>
+          <p className="mt-4 font-display text-xl font-extrabold text-ink">No shared items yet</p>
+          <p className="mt-1 text-sm text-muted">Items shared with your squad will appear here.</p>
+        </div>
       )}
-      {rooms.data!.length === 0 && <Empty icon={<Users className="h-8 w-8" />} title="No shared items yet" />}
       <div className="grid gap-3 md:grid-cols-2">
         {rooms.data!.map((r) => {
           const confirmed = r.participants.filter((p) => p.status === "joined" && p.confirmed).length;
           const joined = r.participants.filter((p) => p.status === "joined").length;
           return (
-            <Link key={r.id} to={`${r.id}`} className="card flex gap-3 p-4 hover:border-brand">
-              {r.item.imageUrl ? <img src={r.item.imageUrl} alt="" className="h-16 w-16 rounded-xl object-cover" /> : <div className="h-16 w-16 rounded-xl bg-slate-50" />}
+            <Link
+              key={r.id}
+              to={`${r.id}`}
+              className={cx(
+                "card flex gap-3 p-4 transition hover:-translate-y-0.5 hover:border-brand-100 hover:shadow-[0_10px_24px_rgba(40,44,63,0.08)]",
+                fresh.has(r.id) && "cp-enter",
+                r.status === "agreed" && "cp-glow",
+              )}
+            >
+              {r.item.imageUrl ? <img src={r.item.imageUrl} alt="" className="h-16 w-16 rounded-xl object-cover" /> : <div className="h-16 w-16 rounded-xl bg-cp-light" />}
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2"><p className="truncate font-bold">{r.itemName}</p><StatusPill status={r.status} /></div>
                 <p className="text-xs text-muted">by {r.creator.name} · {r.splitMethod} split · {timeAgo(r.createdAt)}</p>
@@ -102,7 +117,7 @@ export function SharedRoomPage() {
 
       {r.status === "added" && <Notice tone="success">Everyone agreed — this item is in the squad cart with the split below.</Notice>}
       {r.status === "cancelled" && <Notice tone="warn">This shared item was cancelled and is not in the cart.</Notice>}
-      {r.status === "agreed" && <Notice tone="success">Everyone confirmed version {r.proposal.version}. Any participant can now add it to the squad cart.</Notice>}
+      {r.status === "agreed" && <Notice tone="success" className="cp-pop cp-glow">Everyone confirmed version {r.proposal.version}. Any participant can now add it to the squad cart.</Notice>}
       {open && disagreeing.length > 0 && (
         <Notice tone="warn">
           <span className="font-semibold">Preferences differ from the proposal:</span>{" "}
@@ -144,7 +159,7 @@ export function SharedRoomPage() {
                 <>
                   <span className="text-xs text-muted">{r.splitMethod === "percentage" ? `${p.shareWeight ?? "?"}%` : r.splitMethod === "quantity" ? `${p.shareWeight ?? "?"} portions` : ""}</span>
                   <span className="w-16 text-right text-sm font-semibold">{p.shareAmount != null ? rupees(p.shareAmount) : "—"}</span>
-                  {p.confirmed ? <CheckCircle2 className="h-5 w-5 text-veg" aria-label="Confirmed" /> : <Clock className="h-5 w-5 text-muted" aria-label="Not confirmed" />}
+                  {p.confirmed ? <CheckCircle2 key="yes" className="cp-pop h-5 w-5 text-veg" aria-label="Confirmed" /> : <Clock key="no" className="h-5 w-5 text-muted" aria-label="Not confirmed" />}
                 </>
               )}
               {p.status === "declined" && <XCircle className="h-5 w-5 text-muted" />}
@@ -160,7 +175,7 @@ export function SharedRoomPage() {
                 <Check className="h-4 w-4" /> Confirm v{r.proposal.version}
               </button>
             )}
-            {mine.confirmed && <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-veg"><CheckCircle2 className="h-4 w-4" /> You confirmed v{r.proposal.version}</span>}
+            {mine.confirmed && <span className="cp-fade inline-flex items-center gap-1.5 text-sm font-semibold text-veg"><CheckCircle2 className="h-4 w-4" /> You confirmed v{r.proposal.version}</span>}
             {customizable && <button className="btn-outline" onClick={() => setEditor("preference")}>State my preference</button>}
             <button className="btn-outline" onClick={() => setEditor("proposal")}>{r.proposal.valid ? "Propose a change" : "Propose version & split"}</button>
           </div>

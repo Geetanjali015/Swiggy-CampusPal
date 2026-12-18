@@ -58,7 +58,7 @@ async def ensure_client_id(db: Session) -> str:
     if existing:
         return existing.client_id
     body = {
-        "client_name": "CampusBite",
+        "client_name": "CamPal",
         "redirect_uris": [redirect],
         "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"],

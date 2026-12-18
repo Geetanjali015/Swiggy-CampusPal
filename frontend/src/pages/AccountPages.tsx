@@ -4,10 +4,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Bell, BellOff, CheckCheck, ExternalLink, Link2, MapPin, Plus, RefreshCw, ShieldCheck, Trash2, Unplug, Zap } from "lucide-react";
+import { Bell, BellOff, Check, CheckCheck, ExternalLink, Link2, MapPin, Plus, RefreshCw, ShieldCheck, Trash2, Unplug, Zap } from "lucide-react";
 import { api, errorMessage, patch, post } from "@/lib/api";
 import { cx, dateTime, timeAgo } from "@/lib/format";
 import { useCampuses, useMe } from "@/lib/useMe";
+import { AVATARS } from "@/lib/avatars";
 import type { Notification, SwiggyCart, SwiggyStatus } from "@/lib/types";
 import { Avatar, ConfirmDialog, Empty, ErrorBox, Field, Modal, Notice, PageLoader, Spinner } from "@/components/ui";
 import { useAuth } from "@/store/auth";
@@ -23,7 +24,7 @@ const PREFS = [
 const profileSchema = z.object({
   name: z.string().trim().min(2, "At least 2 characters").max(120),
   phone: z.string().regex(/^(\d{10})?$/, "10-digit mobile number"),
-  avatarUrl: z.union([z.literal(""), z.url("Must be a URL")]),
+  avatarUrl: z.union([z.literal(""), z.url("Must be a URL"), z.string().regex(/^\/avatars\/[a-z-]+\.svg$/)]),
   campusId: z.string(),
 });
 
@@ -33,7 +34,7 @@ export function ProfilePage() {
   const qc = useQueryClient();
   const setUser = useAuth((s) => s.setUser);
   const [prefs, setPrefs] = useState<string[]>([]);
-  const { register, handleSubmit, reset, formState } = useForm<z.infer<typeof profileSchema>>({ resolver: zodResolver(profileSchema) });
+  const { register, handleSubmit, reset, setValue, formState } = useForm<z.infer<typeof profileSchema>>({ resolver: zodResolver(profileSchema) });
   useEffect(() => {
     if (!me.data) return;
     reset({ name: me.data.name, phone: me.data.phone || "", avatarUrl: me.data.avatarUrl || "", campusId: me.data.campusId ? String(me.data.campusId) : "" });
@@ -51,6 +52,18 @@ export function ProfilePage() {
     },
     onError: (e) => toast.error(errorMessage(e)),
   });
+  // Picking an avatar saves it straight away (only that field), then keeps the form in step.
+  const pickAvatar = useMutation({
+    mutationFn: (url: string) => patch("/api/me", { avatar_url: url || null }),
+    onSuccess: (u, url) => {
+      setUser(u as never);
+      setValue("avatarUrl", url, { shouldDirty: false });
+      qc.invalidateQueries({ queryKey: ["me"] });
+      qc.invalidateQueries({ queryKey: ["squad"] });
+      toast.success("Avatar updated");
+    },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
   if (me.isLoading) return <PageLoader />;
   if (me.error) return <ErrorBox error={me.error} />;
   const u = me.data!;
@@ -58,19 +71,56 @@ export function ProfilePage() {
   return (
     <div className="mx-auto max-w-2xl space-y-5">
       <div className="flex items-center gap-4">
-        <Avatar name={u.name} url={u.avatarUrl} size={64} />
+        <span key={u.avatarUrl || "none"} className="cp-pop"><Avatar name={u.name} url={u.avatarUrl} size={64} /></span>
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight">{u.name}</h1>
           <p className="text-sm text-muted">{u.email}{u.isDemo ? " · demo account" : ""}</p>
         </div>
       </div>
+      <section className="card p-5">
+        <h2 className="section-title">Your avatar</h2>
+        <p className="mt-1 text-sm text-muted">Pick a character. Your squad sees it in member lists, the cart, chat and activity.</p>
+        <div role="radiogroup" aria-label="Avatar" className="mt-4 grid grid-cols-4 gap-3 sm:grid-cols-6">
+          {AVATARS.map((a) => {
+            const selected = u.avatarUrl === a.url;
+            return (
+              <button
+                key={a.key}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                aria-label={a.label}
+                title={a.label}
+                disabled={pickAvatar.isPending}
+                onClick={() => !selected && pickAvatar.mutate(a.url)}
+                className={cx(
+                  "relative aspect-square rounded-full p-1 transition duration-200 hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cp-orange active:scale-95 disabled:cursor-wait",
+                  selected ? "ring-[3px] ring-cp-orange" : "ring-1 ring-cp-border hover:ring-cp-peach",
+                )}
+              >
+                <img src={a.url} alt="" className="h-full w-full rounded-full" />
+                {selected && (
+                  <span className="cp-pop absolute -right-0.5 -top-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-cp-orange text-white">
+                    <Check className="h-3 w-3" />
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+        {u.avatarUrl && (
+          <button type="button" className="btn-ghost btn-sm mt-3" disabled={pickAvatar.isPending} onClick={() => pickAvatar.mutate("")}>
+            Use my initials instead
+          </button>
+        )}
+      </section>
       <form className="card space-y-4 p-5" onSubmit={handleSubmit((v) => save.mutate(v))} noValidate>
         <h2 className="section-title">Profile</h2>
         <Field label="Name" error={formState.errors.name?.message}><input className="input" {...register("name")} /></Field>
         <Field label="Phone" error={formState.errors.phone?.message} hint="Shown to your squad organizer so members can repay them.">
           <input className="input" inputMode="numeric" {...register("phone")} />
         </Field>
-        <Field label="Avatar URL" error={formState.errors.avatarUrl?.message}><input className="input" {...register("avatarUrl")} /></Field>
+        <Field label="Or use an image URL" error={formState.errors.avatarUrl?.message} hint="Optional. Leave as is to keep the avatar picked above."><input className="input" {...register("avatarUrl")} /></Field>
         <Field label="Campus">
           <select className="input" {...register("campusId")}>
             <option value="">No campus</option>
@@ -102,7 +152,7 @@ export function ProfilePage() {
       )}
       <section className="card flex items-center gap-3 p-5">
         <Zap className="h-5 w-5 text-brand" />
-        <p className="flex-1 text-sm">Your Swiggy connection is separate from your CampusBite login.</p>
+        <p className="flex-1 text-sm">Your Swiggy connection is separate from your CamPal login.</p>
         <Link to="/settings/swiggy" className="btn-outline btn-sm">Manage</Link>
       </section>
     </div>
@@ -228,7 +278,7 @@ export function SwiggySettingsPage() {
     <div className="mx-auto max-w-3xl space-y-5">
       <div>
         <h1 className="text-2xl font-extrabold tracking-tight">Swiggy connection</h1>
-        <p className="text-sm text-muted">CampusBite uses Swiggy's official Food MCP server ({s!.endpoint}). You sign in on Swiggy's own page with your phone and OTP; CampusBite never sees your Swiggy password, and your Swiggy tokens stay encrypted on the CampusBite server.</p>
+        <p className="text-sm text-muted">CamPal uses Swiggy's official Food MCP server ({s!.endpoint}). You sign in on Swiggy's own page with your phone and OTP; CamPal never sees your Swiggy password, and your Swiggy tokens stay encrypted on the CamPal server.</p>
       </div>
       {!s!.enabled && <Notice tone="warn">The Swiggy integration is disabled on this server (SWIGGY_ENABLED=false). Demo mode still works.</Notice>}
 
@@ -316,7 +366,7 @@ export function SwiggySettingsPage() {
         </p>
         {s!.catalogueComparison && (s!.catalogueComparison.documented_not_advertised.length > 0 || s!.catalogueComparison.advertised_not_documented.length > 0) && (
           <Notice tone="warn">
-            {s!.catalogueComparison.documented_not_advertised.length > 0 && <p>Not advertised by the server (disabled in CampusBite): {s!.catalogueComparison.documented_not_advertised.join(", ")}</p>}
+            {s!.catalogueComparison.documented_not_advertised.length > 0 && <p>Not advertised by the server (disabled in CamPal): {s!.catalogueComparison.documented_not_advertised.join(", ")}</p>}
             {s!.catalogueComparison.advertised_not_documented.length > 0 && <p>New on the server, not used until documented: {s!.catalogueComparison.advertised_not_documented.join(", ")}</p>}
           </Notice>
         )}
@@ -335,7 +385,7 @@ export function SwiggySettingsPage() {
       </section>
 
       <ConfirmDialog open={confirm === "disconnect"} title="Disconnect Swiggy?" confirmLabel="Disconnect" danger busy={act.isPending} onClose={() => setConfirm(null)} onConfirm={() => act.mutate({ path: "/api/swiggy/disconnect" })}>
-        <p>CampusBite will sign out of Swiggy and delete the stored tokens. Your CampusBite account and squads are unaffected; live Swiggy squads you organise can't check out until you reconnect.</p>
+        <p>CamPal will sign out of Swiggy and delete the stored tokens. Your CamPal account and squads are unaffected; live Swiggy squads you organise can't check out until you reconnect.</p>
       </ConfirmDialog>
       <ConfirmDialog open={confirm === "flush"} title="Empty your Swiggy cart?" confirmLabel="Empty cart" danger busy={act.isPending} onClose={() => setConfirm(null)} onConfirm={() => act.mutate({ path: "/api/swiggy/cart/flush", body: { confirm: true } })}>
         <p>This removes every item from your real Swiggy cart (also in the Swiggy app).</p>

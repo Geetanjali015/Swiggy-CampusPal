@@ -1,91 +1,131 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { Clock, Minus, Plus, Star, Tag } from "lucide-react";
+import { Minus, Plus, Sparkles, Star, Tag } from "lucide-react";
 import { cx, rupees } from "@/lib/format";
 import type { MenuItem, Restaurant, Selection, VariantGroup } from "@/lib/types";
 import { Modal, Notice, SourceBadge, VegMark } from "@/components/ui";
 
 export function RestaurantCard({ r, to }: { r: Restaurant; to: string }) {
   const closed = r.availability && r.availability !== "OPEN";
+  const place = [r.area, r.distanceKm != null ? `${r.distanceKm.toFixed(1)} km` : null].filter(Boolean).join(" · ");
   return (
-    <Link to={to} className="group block">
-      <div className="relative aspect-[16/10] overflow-hidden rounded-2xl bg-slate-100">
+    <Link to={to} className="group block rounded-2xl transition duration-200 hover:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-cp-orange">
+      <div className="relative aspect-[4/3] overflow-hidden rounded-2xl bg-cp-light shadow-[0_2px_10px_rgba(40,44,63,0.10)]">
         {r.imageUrl ? (
-          <img src={r.imageUrl} alt="" loading="lazy" className={cx("h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]", closed && "grayscale")} />
+          <img src={r.imageUrl} alt="" loading="lazy" decoding="async" className={cx("h-full w-full object-cover", closed && "grayscale")} />
         ) : (
-          <div className="flex h-full items-center justify-center text-3xl font-extrabold text-slate-300">{r.name[0]}</div>
+          <div className="flex h-full items-center justify-center font-display text-4xl font-extrabold text-cp-peach">{r.name[0]}</div>
         )}
         {r.offer && (
-          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-3 pb-2 pt-8">
-            <p className="truncate text-sm font-extrabold uppercase tracking-tight text-white">{r.offer}</p>
+          <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent px-3 pb-2.5 pt-10">
+            <p className="truncate font-display text-lg font-extrabold uppercase leading-tight tracking-tight text-white">{r.offer}</p>
           </div>
         )}
-        <SourceBadge source={r.source} className="absolute left-2 top-2 shadow-sm" />
-        {closed && <span className="absolute right-2 top-2 badge bg-ink text-white">{r.nextOpenTime ? `Opens ${r.nextOpenTime}` : "Closed"}</span>}
+        <SourceBadge source={r.source} className="absolute left-2.5 top-2.5 shadow-sm" />
+        {closed && <span className="badge absolute right-2.5 top-2.5 bg-cp-ink text-white">{r.nextOpenTime ? `Opens ${r.nextOpenTime}` : "Closed"}</span>}
       </div>
-      <div className="px-1 pt-2.5">
-        <p className="truncate font-bold">{r.name}</p>
-        <div className="mt-0.5 flex items-center gap-2 text-sm font-semibold">
+      <div className="px-1.5 pt-3">
+        <p className="truncate font-display text-lg font-bold leading-snug text-cp-ink">{r.name}</p>
+        <div className="mt-0.5 flex items-center gap-1.5 text-[15px] font-semibold text-cp-ink">
           {r.rating != null && (
             <span className="inline-flex items-center gap-1">
-              <span className="flex h-4 w-4 items-center justify-center rounded-full bg-veg">
+              <span className="flex h-[18px] w-[18px] items-center justify-center rounded-full bg-veg">
                 <Star className="h-2.5 w-2.5 fill-white text-white" />
               </span>
               {r.rating.toFixed(1)}
             </span>
           )}
-          {r.deliveryTimeRange && (
-            <span className="inline-flex items-center gap-1 text-ink/80">
-              <Clock className="h-3.5 w-3.5" /> {r.deliveryTimeRange}
-            </span>
-          )}
+          {r.rating != null && r.deliveryTimeRange && <span aria-hidden className="text-cp-muted">•</span>}
+          {r.deliveryTimeRange && <span>{r.deliveryTimeRange}</span>}
         </div>
-        <p className="truncate text-sm text-muted">{r.cuisines.join(", ")}</p>
-        <p className="truncate text-sm text-muted">
-          {[r.area, r.costForTwo].filter(Boolean).join(" · ")}
-        </p>
+        <p className="mt-0.5 truncate text-[15px] text-cp-muted">{r.cuisines.join(", ")}</p>
+        {(place || r.costForTwo) && <p className="truncate text-[15px] text-cp-muted">{[place, r.costForTwo].filter(Boolean).join(" · ")}</p>}
       </div>
     </Link>
   );
 }
 
 export function ItemRow({
-  item, onAdd, onShare, disabled, disabledReason,
+  item, qty = 0, onAdd, onIncrement, onDecrement, onShare, disabled, disabledReason, busy, note,
 }: {
-  item: MenuItem; onAdd: () => void; onShare?: () => void; disabled?: boolean; disabledReason?: string;
+  item: MenuItem;
+  /** How many of this dish the current user has in the cart being filled. */
+  qty?: number;
+  onAdd: () => void;
+  onIncrement?: () => void;
+  onDecrement?: () => void;
+  onShare?: () => void;
+  disabled?: boolean;
+  disabledReason?: string;
+  busy?: boolean;
+  /** Small squad indicator under the dish, e.g. who else picked it. */
+  note?: ReactNode;
 }) {
+  const customisable = item.hasVariants || item.hasAddons;
+  // Sharing is offered only once this dish is in the user's cart.
+  const canShare = !!onShare && qty > 0 && item.inStock;
+  const ctrl = "relative flex h-10 w-[118px] items-center justify-center rounded-xl border border-cp-border bg-cp-white font-display text-base font-extrabold text-cp-orange shadow-[0_4px_12px_rgba(40,44,63,0.12)]";
   return (
-    <div className="flex gap-4 border-b border-line py-5 last:border-0">
+    <div className="flex gap-4 border-b border-cp-border py-6 last:border-0 sm:gap-8">
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <VegMark veg={item.isVeg} />
-          {item.isBestseller && <span className="text-xs font-bold text-brand">★ Bestseller</span>}
+          {item.isBestseller && <span className="text-[13px] font-semibold text-cp-orange">★ Bestseller</span>}
         </div>
-        <p className="mt-1 font-bold">{item.name}</p>
-        <p className="text-sm font-semibold">{item.price != null ? rupees(item.price) : "Price on Swiggy"}</p>
-        {item.description && <p className="mt-1.5 line-clamp-2 text-sm text-muted">{item.description}</p>}
-        {(item.hasVariants || item.hasAddons) && <p className="mt-1 text-xs text-muted">Customisable</p>}
-      </div>
-      <div className="relative w-32 shrink-0">
-        {item.imageUrl ? (
-          <img src={item.imageUrl} alt="" loading="lazy" className="h-28 w-32 rounded-xl object-cover" />
-        ) : (
-          <div className="h-20 w-32 rounded-xl bg-slate-50" />
-        )}
-        <div className={cx("flex flex-col items-center gap-1", item.imageUrl ? "-mt-5" : "mt-2")}>
-          <button
-            className="relative w-24 rounded-lg border border-line bg-white py-1.5 text-sm font-extrabold text-veg shadow-sm hover:bg-emerald-50 disabled:text-muted disabled:shadow-none"
-            onClick={onAdd}
-            disabled={disabled || !item.inStock}
-            title={disabledReason}
-          >
-            {item.inStock ? "ADD" : "Sold out"}
-          </button>
-          {onShare && item.inStock && !disabled && (
-            <button className="text-xs font-semibold text-brand hover:underline" onClick={onShare}>
-              Share with squad
+        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <p className="font-display text-lg font-bold leading-snug text-cp-ink">{item.name}</p>
+          {canShare && (
+            <button
+              type="button"
+              onClick={onShare}
+              className="cp-pop inline-flex items-center gap-1 rounded-full border border-[#ffe0cc] bg-[#fff0e8] px-2.5 py-1 text-xs font-semibold text-cp-orange transition hover:border-cp-orange hover:bg-cp-orange hover:text-cp-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cp-orange active:scale-95"
+            >
+              <Sparkles className="h-3.5 w-3.5" aria-hidden />
+              Share with your squad
+              <Sparkles className="h-3.5 w-3.5" aria-hidden />
             </button>
           )}
+        </div>
+        <p className="text-[15px] font-semibold text-cp-ink">{item.price != null ? rupees(item.price) : "Price on Swiggy"}</p>
+        {item.rating != null && (
+          <p className="mt-1 inline-flex items-center gap-1 text-[13px] font-semibold text-veg">
+            <Star className="h-3.5 w-3.5 fill-veg" /> {item.rating.toFixed(1)}
+          </p>
+        )}
+        {item.description && <p className="mt-2 line-clamp-2 text-[15px] leading-snug text-cp-muted">{item.description}</p>}
+        {note && <div className="mt-2 text-[13px] text-cp-muted">{note}</div>}
+      </div>
+      <div className="relative flex w-[132px] shrink-0 flex-col items-center sm:w-[156px]">
+        {item.imageUrl ? (
+          <img src={item.imageUrl} alt="" loading="lazy" decoding="async" className="h-[124px] w-full rounded-2xl object-cover sm:h-[144px]" />
+        ) : (
+          <div className="h-6 w-full" />
+        )}
+        <div className={cx("flex flex-col items-center", item.imageUrl ? "-mt-5" : "mt-0")}>
+          {!item.inStock ? (
+            <span className={cx(ctrl, "text-cp-muted shadow-none")}>Sold out</span>
+          ) : qty > 0 && onIncrement && onDecrement ? (
+            <div className={cx(ctrl, "justify-between px-1", busy && "opacity-60")} aria-label={`${qty} of ${item.name} in cart`}>
+              <button type="button" className="flex h-9 w-9 items-center justify-center rounded-lg hover:bg-cp-cream disabled:opacity-40" onClick={onDecrement} disabled={disabled || busy} aria-label={`Remove one ${item.name}`}>
+                <Minus className="h-4 w-4" />
+              </button>
+              <span className="min-w-6 text-center">{qty}</span>
+              <button type="button" className="flex h-9 w-9 items-center justify-center rounded-lg hover:bg-cp-cream disabled:opacity-40" onClick={onIncrement} disabled={disabled || busy} aria-label={`Add one more ${item.name}`}>
+                <Plus className="h-4 w-4" />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className={cx(ctrl, "transition hover:bg-cp-orange hover:text-cp-white disabled:cursor-not-allowed disabled:text-cp-muted disabled:shadow-none disabled:hover:bg-cp-white")}
+              onClick={onAdd}
+              disabled={disabled || busy}
+              title={disabledReason}
+            >
+              ADD
+            </button>
+          )}
+          {customisable && item.inStock && <span className="mt-1.5 text-xs text-cp-muted">Customisable</span>}
         </div>
       </div>
     </div>

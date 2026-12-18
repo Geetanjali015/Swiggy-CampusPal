@@ -1,0 +1,41 @@
+/* Public homepage only. Plain CSS: keyframes and reveal states. */
+
+.cp-landing {
+  font-family: var(--font-body);
+  color: #282c3f;
+  background: #fefefd;
+}
+.cp-landing h1,
+.cp-landing h2,
+.cp-landing h3,
+.cp-display {
+  font-family: var(--font-display);
+}
+
+@keyframes cp-float {
+  0%, 100% { transform: translateY(0) rotate(var(--cp-rot, 0deg)); }
+  50% { transform: translateY(-12px) rotate(var(--cp-rot, 0deg)); }
+}
+.cp-float { animation: cp-float 6s ease-in-out infinite; }
+.cp-float-slow { animation: cp-float 8s ease-in-out infinite; }
+
+@keyframes cp-flow { to { stroke-dashoffset: -24; } }
+.cp-flow { stroke-dasharray: 6 6; animation: cp-flow 1.2s linear infinite; }
+
+.cp-reveal {
+  opacity: 0;
+  transform: translateY(24px);
+  transition: opacity 0.7s ease, transform 0.7s ease;
+  transition-delay: var(--cp-delay, 0ms);
+}
+.cp-reveal.is-visible { opacity: 1; transform: none; }
+
+.cp-value-card[data-active="true"] { background: #fef6f0; }
+.cp-value-card[data-active="true"] .cp-value-icon { background: #fd5201; color: #fefefd; }
+.cp-value-icon { transition: background-color 0.5s, color 0.5s; }
+
+@media (prefers-reduced-motion: reduce) {
+  .cp-float, .cp-float-slow, .cp-flow { animation: none; }
+  .cp-reveal { opacity: 1; transform: none; transition: none; }
+  .cp-landing * { scroll-behavior: auto !important; }
+}

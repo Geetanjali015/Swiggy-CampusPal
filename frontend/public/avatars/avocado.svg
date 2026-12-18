@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Avocado"><title>Avocado</title><circle cx="64" cy="64" r="64" fill="#EEF5DC"/>
+    <path d="M64 18 Q92 18 98 70 Q102 110 64 112 Q26 110 30 70 Q36 18 64 18Z" fill="#4E8A3E"/>
+    <path d="M64 26 Q86 28 90 70 Q94 102 64 104 Q34 102 38 70 Q42 28 64 26Z" fill="#D4E89A"/>
+    <circle cx="64" cy="84" r="13" fill="#A86B3C"/>
+    
+  <ellipse cx="56" cy="56" rx="2.8800000000000003" ry="3.6799999999999997" fill="#282C3F"/>
+  <ellipse cx="72" cy="56" rx="2.8800000000000003" ry="3.6799999999999997" fill="#282C3F"/>
+  <circle cx="56.96" cy="54.72" r="0.96" fill="#fff"/>
+  <circle cx="72.96" cy="54.72" r="0.96" fill="#fff"/>
+  <ellipse cx="49.6" cy="61.6" rx="3.6" ry="2.08" fill="#FF7B7B" opacity=".55"/>
+  <ellipse cx="78.4" cy="61.6" rx="3.6" ry="2.08" fill="#FF7B7B" opacity=".55"/>
+  <path d="M58.8 62 Q64 66.8 69.2 62" fill="none" stroke="#282C3F" stroke-width="2.4000000000000004" stroke-linecap="round"/></svg>

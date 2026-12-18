@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Momo"><title>Momo</title><circle cx="64" cy="64" r="64" fill="#E8F6EC"/>
+    <path d="M24 86 Q24 42 64 38 Q104 42 104 86 Q64 100 24 86Z" fill="#FFF8EE" stroke="#E7D3B8" stroke-width="3"/>
+    <path d="M64 38 Q60 48 54 52 M64 38 Q68 48 74 52 M64 38 Q56 44 46 46 M64 38 Q72 44 82 46" stroke="#E7D3B8" stroke-width="3" fill="none" stroke-linecap="round"/>
+    
+  <ellipse cx="55" cy="70" rx="3.24" ry="4.14" fill="#282C3F"/>
+  <ellipse cx="73" cy="70" rx="3.24" ry="4.14" fill="#282C3F"/>
+  <circle cx="56.08" cy="68.56" r="1.08" fill="#fff"/>
+  <circle cx="74.08" cy="68.56" r="1.08" fill="#fff"/>
+  <ellipse cx="47.8" cy="76.3" rx="4.05" ry="2.3400000000000003" fill="#FF7B7B" opacity=".55"/>
+  <ellipse cx="80.2" cy="76.3" rx="4.05" ry="2.3400000000000003" fill="#FF7B7B" opacity=".55"/>
+  <path d="M58.15 76.75 Q64 82.15 69.85 76.75" fill="none" stroke="#282C3F" stroke-width="2.7" stroke-linecap="round"/></svg>

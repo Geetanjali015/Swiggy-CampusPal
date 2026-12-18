@@ -101,7 +101,7 @@ export default function SquadOverview() {
             <div className="mt-4 flex flex-wrap gap-2 border-t border-line pt-4">
               <Link to={`/restaurants/${s.restaurant.source}/${s.restaurant.id}?squad=${s.id}`} className="btn-primary">Add food</Link>
               <button
-                className={mine.selectionsDone ? "btn-outline" : "btn-dark"}
+                className="btn-outline"
                 disabled={busy}
                 onClick={() => run(() => post(`/api/squads/${s.id}/selections-done`, { done: !mine.selectionsDone }), mine.selectionsDone ? "Marked as still choosing" : "Marked your choices as done")}
               >
@@ -142,7 +142,7 @@ export default function SquadOverview() {
             {s.status === "open" && (
               <>
                 <Link to="invite" className="btn-outline w-full"><Share2 className="h-4 w-4" /> Invite people</Link>
-                <button className="btn-dark w-full" disabled={s.itemCount === 0 || busy} onClick={() => setConfirm("lock")}>
+                <button className="btn-primary w-full" disabled={s.itemCount === 0 || busy} onClick={() => setConfirm("lock")}>
                   <Lock className="h-4 w-4" /> Lock cart
                 </button>
                 <button className="btn-outline w-full" onClick={() => setEditing(true)}><Pencil className="h-4 w-4" /> Edit deadlines & details</button>
@@ -308,7 +308,7 @@ export function SquadInvitePage() {
   };
   const copy = (text: string, what: string) => navigator.clipboard.writeText(text).then(() => toast.success(`${what} copied`));
   const share = () => {
-    const text = `Join "${s.name}" on CampusBite — we're ordering from ${s.restaurant.name}. Code ${inv?.joinCode}`;
+    const text = `Join "${s.name}" on CamPal — we're ordering from ${s.restaurant.name}. Code ${inv?.joinCode}`;
     if (navigator.share) navigator.share({ title: s.name, text, url: inv!.url }).catch(() => undefined);
     else copy(`${text}\n${inv!.url}`, "Invite");
   };

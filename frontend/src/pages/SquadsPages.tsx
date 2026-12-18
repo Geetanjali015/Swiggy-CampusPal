@@ -23,7 +23,7 @@ export function SquadsPage() {
     tab === "active" ? ["open", "locked", "ordering", "ordered"].includes(s.status) : ["completed", "cancelled"].includes(s.status),
   );
   return (
-    <div className="space-y-5">
+    <div className="cp-squad space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-extrabold tracking-tight">Squads</h1>
         <div className="flex gap-2">
@@ -54,7 +54,7 @@ export function SquadCard({ s }: { s: Squad }) {
         <div className="flex flex-wrap items-center gap-2">
           <p className="truncate font-bold">{s.name}</p>
           <StatusPill status={s.status} />
-          {s.myRole === "organizer" && <span className="badge bg-ink text-white">Organizer</span>}
+          {s.myRole === "organizer" && <span className="badge bg-brand-50 text-brand">Organizer</span>}
         </div>
         <p className="flex items-center gap-2 truncate text-sm text-muted">{s.restaurant.name} <SourceBadge source={s.restaurant.source} /></p>
         <p className="text-sm text-muted">{s.memberCount} members · {s.itemCount} items · {rupees(s.cartTotal)}</p>
@@ -160,7 +160,7 @@ export function CreateSquadPage() {
   const e = formState.errors;
 
   return (
-    <div className="mx-auto max-w-2xl space-y-5">
+    <div className="cp-squad mx-auto max-w-2xl space-y-5">
       <div>
         <h1 className="text-2xl font-extrabold tracking-tight">Start a squad order</h1>
         <p className="text-sm text-muted">Everyone adds their own food. You lock the cart, review the bill and place one order.</p>
@@ -303,12 +303,12 @@ export function JoinPage() {
     const m = text.match(/\/join\/([A-Za-z0-9_-]{16,})/);
     if (m) navigate(`/join/${m[1]}`);
     else if (/^[A-Z0-9]{6}$/i.test(text.trim())) setLookup({ kind: "code", value: text.trim().toUpperCase() });
-    else toast.error("That QR code isn't a CampusBite invite");
+    else toast.error("That QR code isn't a CamPal invite");
   };
 
   const p = preview.data;
   return (
-    <div className="mx-auto max-w-md space-y-5">
+    <div className="cp-squad mx-auto max-w-md space-y-5">
       <h1 className="text-2xl font-extrabold tracking-tight">Join a squad</h1>
       {!token && (
         <div className="card space-y-3 p-5">

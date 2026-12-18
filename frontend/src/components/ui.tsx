@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, CheckCircle2, FlaskConical, Info, Loader2, X, Zap } from "lucide-react";
 import { ApiError, errorMessage } from "@/lib/api";
 import { countdown, cx, initials } from "@/lib/format";
@@ -43,7 +43,7 @@ export function ErrorBox({ error, onRetry }: { error: unknown; onRetry?: () => v
 export function Empty({ icon, title, children }: { icon?: ReactNode; title: string; children?: ReactNode }) {
   return (
     <div className="card flex flex-col items-center gap-2 px-6 py-10 text-center">
-      {icon && <div className="mb-1 text-brand">{icon}</div>}
+      {icon && <div className="cp-empty-icon mb-1 text-brand">{icon}</div>}
       <p className="font-semibold">{title}</p>
       {children && <div className="text-sm text-muted">{children}</div>}
     </div>
@@ -52,12 +52,12 @@ export function Empty({ icon, title, children }: { icon?: ReactNode; title: stri
 
 export function Avatar({ name, url, size = 32 }: { name: string; url?: string | null; size?: number }) {
   const style = { width: size, height: size, fontSize: size * 0.38 };
-  if (url) return <img src={url} alt={name} style={style} className="rounded-full object-cover" />;
+  if (url) return <img src={url} alt={name} style={style} className="cp-avatar shrink-0 rounded-full bg-[#fff0e8] object-cover" />;
   const hue = [...name].reduce((a, c) => a + c.charCodeAt(0), 0) % 360;
   return (
     <span
       style={{ ...style, background: `hsl(${hue} 70% 92%)`, color: `hsl(${hue} 55% 32%)` }}
-      className="inline-flex shrink-0 items-center justify-center rounded-full font-bold"
+      className="cp-avatar inline-flex shrink-0 items-center justify-center rounded-full font-bold"
       title={name}
     >
       {initials(name)}
@@ -106,7 +106,7 @@ export function Notice({ tone = "info", children, className = "" }: { tone?: "in
   } as const;
   const Icon = tone === "warn" ? AlertTriangle : tone === "success" ? CheckCircle2 : tone === "demo" ? FlaskConical : Info;
   return (
-    <div className={cx("flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-sm", tones[tone], className)}>
+    <div data-tone={tone} className={cx("flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-sm", tones[tone], className)}>
       <Icon className="mt-0.5 h-4 w-4 shrink-0" />
       <div className="min-w-0 flex-1">{children}</div>
     </div>
@@ -252,5 +252,22 @@ export function Tabs<T extends string>({ value, onChange, items }: { value: T; o
         </button>
       ))}
     </div>
+  );
+}
+
+/** Re-plays a small "bump" when `value` changes after mount (cart totals, quantities). */
+export function Bump({ value, children, className = "" }: { value: unknown; children: ReactNode; className?: string }) {
+  const prev = useRef(value);
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (prev.current !== value) {
+      prev.current = value;
+      setN((x) => x + 1);
+    }
+  }, [value]);
+  return (
+    <span key={n} className={cx(n > 0 && "cp-bump", className)}>
+      {children}
+    </span>
   );
 }

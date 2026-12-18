@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { AuthDrawer, useAuthDrawerSync } from "@/components/AuthDrawer";
+import LandingPage from "@/pages/landing/LandingPage";
 import { useAuth } from "@/store/auth";
 import Layout from "@/components/Layout";
 import { Empty, Toaster } from "@/components/ui";
@@ -33,19 +35,30 @@ function SquadTracking() {
   return <OrderPage idOverride={squad.order.id} />;
 }
 
+// Signed-out visitors at / see the public homepage; everyone else gets the app shell.
+function AppShell() {
+  const token = useAuth((s) => s.token);
+  const { pathname } = useLocation();
+  if (!token && pathname === "/") return <LandingPage />;
+  return <Layout />;
+}
+
 function NotFound() {
   return <Empty title="Page not found">That page doesn't exist. <a className="font-semibold text-brand" href="/">Go home</a></Empty>;
 }
 
 export default function App() {
+  const { background, location } = useAuthDrawerSync();
   return (
     <>
-      <Routes>
+      <div inert={background ? true : undefined}>
+      <Routes location={background ?? location}>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/signup" element={<SignupPage />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/reset-password" element={<ResetPasswordPage />} />
-        <Route element={<Layout />}>
+        <Route path="/welcome" element={<LandingPage />} />
+        <Route element={<AppShell />}>
           <Route path="/join/:token" element={<JoinPage />} />
           <Route path="/" element={<RequireAuth><HomePage /></RequireAuth>} />
           <Route path="/discover" element={<RequireAuth><DiscoverPage /></RequireAuth>} />
@@ -75,6 +88,16 @@ export default function App() {
           <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>
+      </div>
+      {background && (
+        <AuthDrawer>
+          <Routes>
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/signup" element={<SignupPage />} />
+            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          </Routes>
+        </AuthDrawer>
+      )}
       <Toaster />
     </>
   );

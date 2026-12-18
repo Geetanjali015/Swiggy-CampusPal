@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Pizza slice"><title>Pizza slice</title><circle cx="64" cy="64" r="64" fill="#FFE0CC"/>
+    <path d="M30 40 L98 40 L64 108 Z" fill="#FFC94A" stroke="#E8A93A" stroke-width="3" stroke-linejoin="round"/>
+    <rect x="26" y="28" width="76" height="16" rx="8" fill="#D98A45"/>
+    <circle cx="48" cy="76" r="5.5" fill="#E4572E"/><circle cx="80" cy="74" r="5" fill="#E4572E"/><circle cx="64" cy="94" r="4.5" fill="#E4572E"/>
+    
+  <ellipse cx="55" cy="58" rx="3.24" ry="4.14" fill="#282C3F"/>
+  <ellipse cx="73" cy="58" rx="3.24" ry="4.14" fill="#282C3F"/>
+  <circle cx="56.08" cy="56.56" r="1.08" fill="#fff"/>
+  <circle cx="74.08" cy="56.56" r="1.08" fill="#fff"/>
+  <ellipse cx="47.8" cy="64.3" rx="4.05" ry="2.3400000000000003" fill="#FF7B7B" opacity=".55"/>
+  <ellipse cx="80.2" cy="64.3" rx="4.05" ry="2.3400000000000003" fill="#FF7B7B" opacity=".55"/>
+  <path d="M58.15 64.75 Q64 70.15 69.85 64.75" fill="none" stroke="#282C3F" stroke-width="2.7" stroke-linecap="round"/></svg>

@@ -168,7 +168,7 @@ class SyncIn(BaseModel):
 async def swiggy_sync(body: SyncIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     cart = _cart(db, user)
     if cart.source != "swiggy" or not cart.items:
-        raise HTTPException(409, "Your Swiggy cart in CampusBite is empty")
+        raise HTTPException(409, "Your Swiggy cart in CamPal is empty")
     tools = swiggy_tools(db, user)
     addr = address_for(db, user, body.address_id or cart.swiggy_address_id)
     lines = [{"item_ref": i.item_ref, "name": i.name, "quantity": i.quantity, "customizations": i.customizations,

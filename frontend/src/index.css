@@ -11,6 +11,19 @@
   --color-veg: #0f8a65;
   --color-nonveg: #e43b4f;
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  /* Public homepage palette: Swiggy brand colours (#FD5201, #FBC8A9, #FEFEFD) plus neutrals. */
+  --color-cp-orange: #fd5201;
+  --color-cp-peach: #fbc8a9;
+  --color-cp-white: #fefefd;
+  --color-cp-cream: #fef6f0;
+  --color-cp-blush: #fde8db;
+  --color-cp-ink: #282c3f;
+  --color-cp-muted: #686b78;
+  --color-cp-border: #ececec;
+  --color-cp-light: #f8f8f8;
+  --font-display: "Outfit Variable", "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-body: "Inter Variable", "Inter", ui-sans-serif, system-ui, sans-serif;
 }
 
 html { -webkit-tap-highlight-color: transparent; }
@@ -32,3 +45,59 @@ body { @apply bg-[#f7f7f8] text-ink antialiased; }
   .badge { @apply inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold; }
   .section-title { @apply text-lg font-bold tracking-tight text-ink; }
 }
+
+/* Horizontal rails: keep touch/trackpad scrolling, hide the scrollbar. */
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+
+/* ------------------------------------------------------------------
+   Squad experience: same palette as the discovery pages.
+   Remaps the app tokens inside .cp-squad only, so other pages (and the
+   sign-in pages) keep their look. Primary orange = --color-cp-orange.
+   ------------------------------------------------------------------ */
+.cp-squad {
+  --color-brand: var(--color-cp-orange);
+  --color-brand-dark: #ff6a1a;
+  --color-brand-50: #fff0e8;
+  --color-brand-100: #ffe0cc;
+  --color-line: #ececec;
+  --color-ink: #282c3f;
+  --color-muted: #686b78;
+  --cp-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  font-family: var(--font-body);
+}
+@layer components {
+  .cp-squad :is(h1, h2, h3, .section-title) { font-family: var(--font-display); }
+  .cp-squad .card { border-color: #ececec; box-shadow: 0 2px 12px rgba(40, 44, 63, 0.05); }
+  .cp-squad :is(.btn, .btn-primary, .btn-outline, .btn-ghost, .btn-danger) {
+    transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease, opacity 200ms ease, transform 120ms ease;
+  }
+  .cp-squad :is(.btn, .btn-primary, .btn-outline, .btn-ghost, .btn-danger):active:not(:disabled) { transform: scale(0.97); }
+}
+/* Info notices in squad pages use the warm palette (must beat the tone utilities). */
+.cp-squad [data-tone="info"] { border-color: #ffe0cc; background: #fff7f0; color: #282c3f; }
+.cp-squad [data-tone="info"] > svg { color: var(--color-cp-orange); }
+
+/* Motion. Entry animations play once, when the element mounts. */
+@keyframes cp-enter { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+@keyframes cp-fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes cp-pop { from { opacity: 0; transform: scale(0.85); } to { opacity: 1; transform: none; } }
+@keyframes cp-bump { 0% { transform: scale(1); } 40% { transform: scale(1.06); color: var(--color-cp-orange); } 100% { transform: scale(1); } }
+@keyframes cp-glow { 0% { box-shadow: 0 0 0 0 rgba(15, 138, 101, 0.35); } 100% { box-shadow: 0 0 0 12px rgba(15, 138, 101, 0); } }
+@keyframes cp-pulse-dot { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+.cp-enter { animation: cp-enter 650ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.cp-fade { animation: cp-fade 320ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.cp-pop { animation: cp-pop 420ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.cp-bump { display: inline-block; animation: cp-bump 450ms ease-out; }
+.cp-glow { animation: cp-glow 1.2s ease-out 2; }
+.cp-live-dot { animation: cp-pulse-dot 1.8s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .cp-enter, .cp-fade, .cp-pop, .cp-bump, .cp-glow, .cp-live-dot { animation: none !important; }
+  .cp-squad *, .cp-squad *::after { transition-duration: 0.01ms !important; }
+}
+@keyframes cp-highlight { from { background-color: #fff0e8; } to { background-color: transparent; } }
+.cp-enter.cp-highlight { animation: cp-enter 650ms cubic-bezier(0.22, 1, 0.36, 1) both, cp-highlight 2.6s ease-out 0.4s both; }
+@media (prefers-reduced-motion: reduce) { .cp-enter.cp-highlight { animation: none !important; } }
+.cp-squad .cp-empty-icon { animation: cp-pop 480ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.cp-squad .cp-avatar { animation: cp-pop 380ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+@media (prefers-reduced-motion: reduce) { .cp-squad :is(.cp-empty-icon, .cp-avatar) { animation: none; } }

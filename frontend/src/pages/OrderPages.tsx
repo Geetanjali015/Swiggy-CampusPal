@@ -21,7 +21,7 @@ export function OrdersPage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-extrabold tracking-tight">Orders</h1>
-        <Tabs value={tab} onChange={setTab} items={[{ value: "campusbite", label: "CampusBite orders" }, { value: "swiggy", label: "Swiggy history" }]} />
+        <Tabs value={tab} onChange={setTab} items={[{ value: "campusbite", label: "CamPal orders" }, { value: "swiggy", label: "Swiggy history" }]} />
       </div>
       {tab === "campusbite" && (
         <>
@@ -190,7 +190,7 @@ export function OrderPage({ idOverride }: { idOverride?: number }) {
         </section>
       )}
       {o.status === "unknown" && (
-        <Notice tone="warn">Swiggy didn't confirm the outcome. Check recent orders in the Swiggy app before placing anything again — CampusBite never resends an order automatically.</Notice>
+        <Notice tone="warn">Swiggy didn't confirm the outcome. Check recent orders in the Swiggy app before placing anything again — CamPal never resends an order automatically.</Notice>
       )}
       {o.status === "refund_initiated" && <Notice tone="warn">Payment was taken and Swiggy has initiated a refund. Check the Swiggy app for details.</Notice>}
       {o.status === "failed" && <Notice tone="warn">{o.statusText || "The order was not placed."}</Notice>}
