@@ -112,7 +112,8 @@ jobs:
         run: |
           SMOKE="-v campal-smoke:/app/data -e DATABASE_URL=sqlite:////app/data/smoke.db"
           docker run --rm $SMOKE campal-backend:ci alembic upgrade head
-          docker run -d --name api -p 8000:8000 $SMOKE -e SEED_DEMO_DATA=true campal-backend:ci
+          # This smoke test uses SQLite; multiple Uvicorn workers would race while seeding it.
+          docker run -d --name api -p 8000:8000 $SMOKE -e WEB_CONCURRENCY=1 -e SEED_DEMO_DATA=true campal-backend:ci
           for i in $(seq 1 30); do curl -fsS http://localhost:8000/readyz && break; sleep 2; done
           curl -fsS http://localhost:8000/readyz | grep -q '"ready": *true'
           docker run --rm campal-backend:ci python -c "import app.worker; print('worker settings import OK')"
