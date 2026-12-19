@@ -10,7 +10,9 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Keep a running main-branch CI run alive; new pushes can otherwise cancel
+  # PostgreSQL + Redis integration tests before they finish.
+  cancel-in-progress: false
 
 jobs:
   backend:
