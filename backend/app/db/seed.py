@@ -178,19 +178,26 @@ RESTAURANTS = [
 def seed_if_empty() -> None:
     db = SessionLocal()
     try:
-        if db.scalar(select(Campus.id).limit(1)) is not None:
-            return
-        log.info("Seeding SAMPLE demo data")
         from app.services.campuses import SRM_IST
 
-        campus = Campus(name=SRM_IST["name"], slug=SRM_IST["slug"], city=SRM_IST["city"],
-                        latitude=SRM_IST["latitude"], longitude=SRM_IST["longitude"], settings={})
-        db.add(campus)
-        db.flush()
-        for name, desc in SRM_IST["pickups"]:
-            db.add(PickupLocation(campus_id=campus.id, name=name, description=desc))
-        for name, s_, e in SRM_IST["windows"]:
-            db.add(OrderWindow(campus_id=campus.id, name=name, start_time=s_, end_time=e))
+        # Startup creates the supported campus even when demo seeding is off.
+        # Check for seeded restaurants instead, so enabling demos later can
+        # populate an existing deployment without deleting its campus/users.
+        campus = db.scalar(select(Campus).where(Campus.slug == SRM_IST["slug"]))
+        if campus is not None and db.scalar(
+            select(Restaurant.id).where(Restaurant.campus_id == campus.id).limit(1)
+        ) is not None:
+            return
+        log.info("Seeding SAMPLE demo data")
+        if campus is None:
+            campus = Campus(name=SRM_IST["name"], slug=SRM_IST["slug"], city=SRM_IST["city"],
+                            latitude=SRM_IST["latitude"], longitude=SRM_IST["longitude"], settings={})
+            db.add(campus)
+            db.flush()
+            for name, desc in SRM_IST["pickups"]:
+                db.add(PickupLocation(campus_id=campus.id, name=name, description=desc))
+            for name, s_, e in SRM_IST["windows"]:
+                db.add(OrderWindow(campus_id=campus.id, name=name, start_time=s_, end_time=e))
 
         pw = hash_password(DEMO_PASSWORD)
         for name, email, admin, prefs in [
@@ -200,8 +207,9 @@ def seed_if_empty() -> None:
             ("Karthik Iyer", "karthik@demo.campusbite.app", False, ["veg", "no-onion-garlic"]),
             ("Campus Admin", "admin@demo.campusbite.app", True, []),
         ]:
-            db.add(User(name=name, email=email, password_hash=pw, campus_id=campus.id, is_admin=admin, is_demo=True,
-                        food_preferences=prefs, phone=None))
+            if db.scalar(select(User.id).where(User.email == email)) is None:
+                db.add(User(name=name, email=email, password_hash=pw, campus_id=campus.id, is_admin=admin, is_demo=True,
+                            food_preferences=prefs, phone=None))
 
         for r in RESTAURANTS:
             rest = Restaurant(name=r["name"], image_url=img(r["image"]), cuisines=r["cuisines"], area=r["area"],
