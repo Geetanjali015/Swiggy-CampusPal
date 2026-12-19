@@ -21,8 +21,21 @@ def real_redis(monkeypatch):
     monkeypatch.setattr(rds, "_sync_client", None)
     monkeypatch.setattr(rds, "_down_until", 0.0)
     rds.get_sync().flushdb()
-    yield rds
-    asyncio.run(rds.close())
+    loop = asyncio.new_event_loop()
+
+    class RedisHarness:
+        def __getattr__(self, name):
+            return getattr(rds, name)
+
+        def run(self, coroutine):
+            return loop.run_until_complete(coroutine)
+
+    harness = RedisHarness()
+    try:
+        yield harness
+    finally:
+        loop.run_until_complete(rds.close())
+        loop.close()
 
 
 def test_pubsub_fan_out_between_connections(real_redis):
@@ -50,7 +63,7 @@ def test_pubsub_fan_out_between_connections(real_redis):
         task.cancel()
         return s.sent
 
-    assert len(asyncio.run(run())) == 2
+    assert len(real_redis.run(run())) == 2
 
 
 def test_rate_limit_and_lock_on_real_redis(real_redis, monkeypatch):
@@ -74,7 +87,7 @@ def test_rate_limit_and_lock_on_real_redis(real_redis, monkeypatch):
                 pass
         return hits
 
-    assert asyncio.run(run()) == [True, True, False]
+    assert real_redis.run(run()) == [True, True, False]
 
 
 def test_arq_worker_runs_outbox_job_end_to_end(real_redis, client, db):
@@ -107,6 +120,6 @@ def test_arq_worker_runs_outbox_job_end_to_end(real_redis, client, db):
         finally:
             await w.close()  # also closes the pool
 
-    asyncio.run(run())
+    real_redis.run(run())
     db.refresh(ev)
     assert ev.status == "done" and ev.processed_at is not None
