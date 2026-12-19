@@ -80,7 +80,7 @@ All of this ran on this Windows development machine. **There is no Redis server 
 
 The stages are 60 s at 50 users, 60 s at 150, 90 s at 300 and 90 s at 500. Each user waits 1–4 s between actions.
 
-Run it again with `loadtest/` (see [DEVELOPMENT_WINDOWS.md](DEVELOPMENT_WINDOWS.md#load-test)). Raw results are in `loadtest/results/`, which git ignores.
+Run it again with the Locust files in `loadtest/`. Raw results are in `loadtest/results/`, which git ignores.
 
 **Run 1 (before the fix).**
 

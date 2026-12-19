@@ -2,7 +2,7 @@
 
 This is the production layout for roughly 10,000 registered students on a balanced budget. It covers hosting, configuration, the connection budget, Cloudflare, the worker, the deploy workflow, backups, and cost and scaling. Day-to-day operations are in [RUNBOOK.md](RUNBOOK.md).
 
-> **Status.** The code, images and workflows are in this repository and tested as described in [PRODUCTION_SCALING.md](PRODUCTION_SCALING.md). No production environment has been provisioned or deployed yet. Nothing here is "production-ready" until it has been configured on real infrastructure and the checks below have passed there.
+> **Scope and status.** This document describes the larger target architecture for roughly 10,000 registered students; it is not a record of the current hosting setup. The first Vercel + AWS EC2 deployment is documented in [DEPLOYMENT_AWS_VERCEL.md](DEPLOYMENT_AWS_VERCEL.md). That deployment is provisioned; frontend connectivity still needs final verification, and the exposed secrets need rotation before it should be treated as production-ready.
 
 ## 1. Architecture
 
