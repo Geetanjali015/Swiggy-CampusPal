@@ -360,7 +360,8 @@ def _announce(db: Session, squad: Squad, payer: User, done: list, snap: BillSnap
                     dedupe_key=f"contributions.cleared:{squad.id}:{snap.id}:{s['covered']}")
     else:
         log_activity(db, squad, None, "payment_progress",
-                     f"{s['paidCount']} of {s['memberCount']} members have {'simulated paying CamPal' if simulated else 'confirmed contributions'} · {_rs(s['remaining'])} still to cover")
+                     f"{s['paidCount']} of {s['memberCount']} members have "
+                     f"{'simulated paying CamPal' if simulated else 'paid'} · {_rs(s['remaining'])} still to cover")
 
 
 # --------------------------------------------------------------- reading
