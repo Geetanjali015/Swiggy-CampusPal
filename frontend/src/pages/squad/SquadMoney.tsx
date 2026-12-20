@@ -123,7 +123,8 @@ export function SquadBillPage() {
 
 export function SquadCheckoutPage() {
   const { squad: s, isOrganizer } = useSquad();
-  if (!isOrganizer) return <Notice tone="info">Only the organizer places the order, once every member's share is covered. You'll be notified when it's placed.</Notice>;
+  if (s.restaurant.source === "demo") return <DemoCheckout />;
+  if (!isOrganizer) return <Notice tone="info">Only the organizer can place the live Swiggy order. The combined order is paid once through the selected Swiggy payment method.</Notice>;
   if (s.order && !["failed", "cancelled"].includes(s.order.status)) {
     return (
       <div className="mx-auto max-w-xl space-y-4">
@@ -139,7 +140,7 @@ export function SquadCheckoutPage() {
       </Notice>
     );
   }
-  return s.restaurant.source === "demo" ? <DemoCheckout /> : <SwiggyCheckout />;
+  return <SwiggyCheckout />;
 }
 
 function PaymentPicker({ options, value, onChange }: { options: PaymentOptions; value: string; onChange: (k: string) => void }) {
@@ -179,12 +180,12 @@ function PaymentsGate({ squadId, step }: { squadId: number; step: number }) {
       {sum && !sum.open && <p className="text-sm text-muted">The payment split opens once the bill above is approved.</p>}
       {sum?.open && (
         <>
-          <PaymentProgress sum={sum} />
+          <PaymentProgress sum={sum} demo={q.data?.source === "demo"} />
           {ready ? (
             <p className="text-sm font-semibold text-veg">Fully settled. Every share is covered, so you can place the order.</p>
           ) : (
             <p className="text-sm text-muted">
-              <WaitingText sum={sum} />{sum.pendingNames.length > 0 && <> Pending: {sum.pendingNames.join(", ")}.</>}
+              <WaitingText sum={sum} demo={q.data?.source === "demo"} />{sum.pendingNames.length > 0 && <> Pending: {sum.pendingNames.join(", ")}.</>}
             </p>
           )}
           <Link to={`/squads/${squadId}/payments`} className="btn-outline btn-sm">Open squad payments</Link>
@@ -195,31 +196,14 @@ function PaymentsGate({ squadId, step }: { squadId: number; step: number }) {
 }
 
 function DemoCheckout() {
-  const { squad: s } = useSquad();
+  const { squad: s, isOrganizer } = useSquad();
   const qc = useQueryClient();
-  const navigate = useNavigate();
   const bill = useQuery({ queryKey: ["squad", s.id, "bill"], queryFn: () => api<Bill>(`/api/squads/${s.id}/bill`) });
   const pay = usePayments(s.id);
-  const opts = useQuery({ queryKey: ["squad", s.id, "demo-options"], queryFn: () => api<PaymentOptions>(`/api/squads/${s.id}/checkout/demo/options`) });
-  const [choice, setChoice] = useState("");
-  const [confirming, setConfirming] = useState(false);
   const approve = useMutation({
     mutationFn: () => post(`/api/squads/${s.id}/bill/approve-estimate`),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["squad", s.id] }),
     onError: (e) => toast.error(errorMessage(e)),
-  });
-  const place = useMutation({
-    mutationFn: () => post<Order>(`/api/squads/${s.id}/checkout/demo/place`, { choice_key: choice, confirm: true }),
-    onSuccess: (o) => {
-      qc.invalidateQueries({ queryKey: ["squad", s.id] });
-      toast.success("Order placed");
-      navigate(`/orders/${o.id}`);
-    },
-    onError: (e) => {
-      setConfirming(false);
-      toast.error(errorMessage(e));
-      qc.invalidateQueries({ queryKey: ["squad", s.id] });
-    },
   });
   if (bill.isLoading) return <PageLoader />;
   if (bill.error) return <ErrorBox error={bill.error} />;
@@ -231,23 +215,17 @@ function DemoCheckout() {
       <section className="card space-y-4 p-5">
         <div className="flex items-center justify-between"><h2 className="section-title">1. Final bill</h2>{approved && <CheckCircle2 className="h-5 w-5 text-veg" />}</div>
         {b.estimate && <BillTable snap={approved || b.estimate} people={s.members} />}
-        {!approved && (
+        {!approved && isOrganizer && (
           <button className="btn-primary w-full" disabled={approve.isPending} onClick={() => approve.mutate()}>
             {approve.isPending && <Spinner className="h-4 w-4 text-white" />} Approve the split and ask members to pay
           </button>
         )}
+        {!approved && !isOrganizer && <Notice tone="info">The organizer needs to approve the final split before everyone can simulate paying their share.</Notice>}
       </section>
       {approved && <PaymentsGate squadId={s.id} step={2} />}
-      <section className={cx("card space-y-4 p-5", (!approved || !ready) && "pointer-events-none opacity-50")} aria-disabled={!ready}>
-        <h2 className="section-title">3. Place the order</h2>
-        {opts.data && <PaymentPicker options={opts.data} value={choice} onChange={setChoice} />}
-        <button className="btn-primary w-full" disabled={!choice || !approved || !ready} onClick={() => setConfirming(true)}>Place order · {approved ? rupees(approved.total) : ""}</button>
-        <p className="text-xs text-muted">Sample restaurant: the order is recorded in CamPal and nothing is charged.</p>
-      </section>
-      <ConfirmDialog open={confirming} title="Place the order?" confirmLabel="Place order" busy={place.isPending} onClose={() => setConfirming(false)} onConfirm={() => place.mutate()}>
-        <p>{s.restaurant.name} · {approved ? rupees(approved.total) : ""} · {opts.data?.options.find((o) => o.key === choice)?.label}</p>
-        <p className="text-muted">Everyone has paid their share. Members are notified as soon as it's placed.</p>
-      </ConfirmDialog>
+      {approved && <Notice tone={ready ? "success" : "info"}>{ready
+        ? "All shares are covered. The combined practice order is being placed automatically."
+        : "After the final share is covered, CamPal automatically places one combined practice order and opens its tracking page."}</Notice>}
     </div>
   );
 }
@@ -444,9 +422,9 @@ function SwiggyCheckout() {
 }
 
 // -------------------------------------------------------------- payments
-// Demo payment confirmations. CamPal never moves money: members confirm what
-// they paid (for themselves or for a friend) and the backend records it,
-// checks it against the locked bill, and gates the order on full coverage.
+// Demo members simulate paying CamPal for their own share. Live Swiggy members
+// report contributions paid outside CamPal. The backend checks both against
+// the locked bill and gates checkout on full coverage.
 
 const PAY_LABEL: Record<ContributionStatus, string> = {
   pending: "Pending",
@@ -466,12 +444,12 @@ function PayStatus({ status }: { status: ContributionStatus }) {
   return <span key={status} className={cx("badge cp-pop whitespace-nowrap", PAY_TONE[status])}>{PAY_LABEL[status]}</span>;
 }
 
-function PaymentProgress({ sum }: { sum: SquadPayments["summary"] }) {
+function PaymentProgress({ sum, demo = false }: { sum: SquadPayments["summary"]; demo?: boolean }) {
   const pct = sum.total ? Math.round((sum.covered / sum.total) * 100) : 0;
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <p className="font-display text-xl font-bold text-ink">{sum.paidCount} of {sum.memberCount} members have paid</p>
+        <p className="font-display text-xl font-bold text-ink">{sum.paidCount} of {sum.memberCount} members {demo ? "completed demo payment" : "have paid"}</p>
         <p className="text-sm text-muted">Covered <b className="text-ink">{rupees(sum.covered)}</b> of {rupees(sum.total)}</p>
       </div>
       <div className="h-2.5 overflow-hidden rounded-full bg-line" role="progressbar" aria-label="Squad payment progress" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
@@ -481,10 +459,10 @@ function PaymentProgress({ sum }: { sum: SquadPayments["summary"] }) {
   );
 }
 
-function WaitingText({ sum }: { sum: SquadPayments["summary"] }) {
+function WaitingText({ sum, demo = false }: { sum: SquadPayments["summary"]; demo?: boolean }) {
   return (
     <>
-      <b>Waiting for squad payments</b> — {sum.paidCount} of {sum.memberCount} members have confirmed their contributions. The order will be placed once the remaining share is covered.
+      <b>Waiting for squad payments</b> — {sum.paidCount} of {sum.memberCount} members {demo ? "have simulated paying CamPal" : "have confirmed their contributions"}. The order will be placed once the remaining share is covered.
     </>
   );
 }
@@ -509,11 +487,31 @@ function useAcknowledge(squadId: number, billId: number | null, onDone?: () => v
 
 export function SquadPaymentsPage() {
   const { squad: s } = useSquad();
+  const qc = useQueryClient();
+  const navigate = useNavigate();
   const me = useAuth((st) => st.user);
   const q = usePayments(s.id);
   const [confirmOwn, setConfirmOwn] = useState(false);
+  const [demoMethod, setDemoMethod] = useState("demo_upi");
   const [payFor, setPayFor] = useState<ContributionRow | null>(null);
   const ack = useAcknowledge(s.id, q.data?.billId ?? null, () => { setConfirmOwn(false); setPayFor(null); });
+  const demoPay = useMutation({
+    mutationFn: (covers: Cover[]) => post<{ payments: SquadPayments; order: Order | null }>(`/api/squads/${s.id}/payments/demo/pay`, { bill_id: q.data?.billId, method: demoMethod, covers }),
+    onSuccess: ({ payments, order }) => {
+      qc.setQueryData(["squad", s.id, "payments"], payments);
+      qc.invalidateQueries({ queryKey: ["squad", s.id] });
+      setConfirmOwn(false);
+      setPayFor(null);
+      if (order) {
+        toast.success("All shares are covered. Your combined order is placed.");
+        navigate(`/orders/${order.id}`);
+      }
+    },
+    onError: (e) => {
+      toast.error(errorMessage(e));
+      q.refetch();
+    },
+  });
   if (q.isLoading) return <PageLoader />;
   if (q.error) return <ErrorBox error={q.error} onRetry={() => q.refetch()} />;
   const d = q.data!;
@@ -538,28 +536,28 @@ export function SquadPaymentsPage() {
       {sum.ready ? (
         <Notice tone="success">
           <b>Fully settled.</b> All squad contributions have been covered.{" "}
-          {after ? "The order was placed after every share was covered." : d.isOrganizer ? "Your squad is ready to place the order." : `${d.organizer.name} can now place the order.`}
-          {!after && d.isOrganizer && <Link to={`/squads/${s.id}/checkout`} className="btn-primary btn-sm mt-2 flex w-fit">Go to checkout</Link>}
+          {after ? "The order was placed after every share was covered." : s.restaurant.source === "demo" ? "The combined practice order is being placed automatically." : d.isOrganizer ? "Your squad is ready to place the order." : `${d.organizer.name} can now place the order.`}
+          {!after && d.isOrganizer && s.restaurant.source !== "demo" && <Link to={`/squads/${s.id}/checkout`} className="btn-primary btn-sm mt-2 flex w-fit">Go to checkout</Link>}
         </Notice>
       ) : collecting ? (
-        <Notice tone="warn"><WaitingText sum={sum} /></Notice>
+        <Notice tone="warn"><WaitingText sum={sum} demo={s.restaurant.source === "demo"} /></Notice>
       ) : null}
 
       <section className="card space-y-4 p-5">
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Stat label="Total due" value={rupees(sum.total)} />
-          <Stat label="Total acknowledged" value={rupees(sum.covered)} tone="text-veg" />
+          <Stat label={s.restaurant.source === "demo" ? "Simulated at CamPal" : "Total acknowledged"} value={rupees(sum.covered)} tone="text-veg" />
           <Stat label="Remaining" value={rupees(sum.remaining)} tone={sum.remaining ? "text-brand" : ""} />
           <Stat label="Pending members" value={String(sum.pendingCount)} tone={sum.pendingCount ? "text-brand" : ""} />
         </div>
-        <PaymentProgress sum={sum} />
+        <PaymentProgress sum={sum} demo={s.restaurant.source === "demo"} />
       </section>
 
-      {mine && <MyShare row={mine} canPay={collecting && mine.remaining > 0} onPay={() => setConfirmOwn(true)} />}
+      {mine && <MyShare row={mine} demo={s.restaurant.source === "demo"} canPay={collecting && mine.remaining > 0} onPay={() => setConfirmOwn(true)} />}
 
       <section className="card p-5">
         <h2 className="section-title">Your squad payment breakdown</h2>
-        <p className="mt-1 text-sm text-muted">Every share comes from the locked bill and adds up to {rupees(d.total)} exactly. Anyone can cover a friend's pending share.</p>
+        <p className="mt-1 text-sm text-muted">Every share comes from the locked bill and adds up to {rupees(d.total)} exactly.{s.restaurant.source === "demo" ? " Each member pays their own share in the CamPal demo checkout." : " Anyone can cover a friend's pending share."}</p>
         <div className="mt-4 hidden grid-cols-[minmax(0,1.6fr)_repeat(3,minmax(0,1fr))_auto] gap-3 border-b border-line pb-2 text-xs font-semibold uppercase tracking-wide text-muted md:grid">
           <span>Member</span><span className="text-right">Amount owed</span><span className="text-right">Covered</span><span className="text-right">Outstanding</span><span className="w-32 text-right">Payment status</span>
         </div>
@@ -573,19 +571,31 @@ export function SquadPaymentsPage() {
       {d.bill && <FullBill snap={d.bill} />}
 
       <Notice tone="demo">
-        Payments here are <b>demo confirmations</b>. CamPal records who paid and for whom; no money is transferred through the application and nothing is charged.
+        {s.restaurant.source === "demo"
+          ? <>Demo only: each member simulates paying CamPal for their own share. The payment methods are practice choices; no money is transferred or charged.</>
+          : <>Live Swiggy squads use payment acknowledgements to track contributions. CamPal does not collect these funds; the combined order is still paid once through Swiggy.</>}
       </Notice>
 
       {mine && (
-        <ConfirmDialog open={confirmOwn} title="Confirm your payment" confirmLabel="Confirm payment" busy={ack.isPending}
-          onClose={() => setConfirmOwn(false)} onConfirm={() => ack.mutate([{ user_id: mine.userId, amount: mine.remaining }])}>
-          <p className="font-display text-lg font-bold text-ink">Have you paid your share of {rupees(mine.remaining)}?</p>
-          <p className="text-muted">Confirming this will mark your contribution as paid in CamPal. This is a demo confirmation; no money will be transferred through the application.</p>
+        <ConfirmDialog open={confirmOwn} title={s.restaurant.source === "demo" ? "Pay your share to CamPal?" : "Confirm your payment"} confirmLabel={s.restaurant.source === "demo" ? "Simulate payment" : "Confirm payment"} busy={s.restaurant.source === "demo" ? demoPay.isPending : ack.isPending}
+          onClose={() => setConfirmOwn(false)} onConfirm={() => s.restaurant.source === "demo" ? demoPay.mutate([{ user_id: mine.userId, amount: mine.remaining }]) : ack.mutate([{ user_id: mine.userId, amount: mine.remaining }])}>
+          <p className="font-display text-lg font-bold text-ink">Your share: {rupees(mine.remaining)}</p>
+          {s.restaurant.source === "demo" ? (
+            <>
+              <label className="mt-3 block text-sm font-semibold">Choose a demo payment method
+                <select className="input mt-1 w-full" value={demoMethod} onChange={(e) => setDemoMethod(e.target.value)}>
+                  <option value="demo_upi">UPI</option><option value="demo_card">Card</option><option value="demo_cod">Cash on delivery</option>
+                </select>
+              </label>
+              <p className="mt-2 text-sm text-muted">This simulates paying CamPal for your share. No real payment is started or charged.</p>
+            </>
+          ) : <p className="text-muted">Confirming this records your contribution in CamPal; no money is transferred through the application.</p>}
         </ConfirmDialog>
       )}
       {payFor && (
-        <PayForDialog key={payFor.userId} target={payFor} myOutstanding={myOutstanding} myId={me?.id ?? 0} busy={ack.isPending}
-          onClose={() => setPayFor(null)} onConfirm={(covers) => ack.mutate(covers)} />
+        <PayForDialog key={payFor.userId} target={payFor} myOutstanding={myOutstanding} myId={me?.id ?? 0} busy={ack.isPending || demoPay.isPending}
+          demo={s.restaurant.source === "demo"} demoMethod={demoMethod} onDemoMethod={setDemoMethod}
+          onClose={() => setPayFor(null)} onConfirm={(covers) => s.restaurant.source === "demo" ? demoPay.mutate(covers) : ack.mutate(covers)} />
       )}
     </div>
   );
@@ -635,7 +645,7 @@ function CoveredBy({ row, me }: { row: ContributionRow; me?: number }) {
   );
 }
 
-function MyShare({ row, canPay, onPay }: { row: ContributionRow; canPay: boolean; onPay: () => void }) {
+function MyShare({ row, demo, canPay, onPay }: { row: ContributionRow; demo: boolean; canPay: boolean; onPay: () => void }) {
   const helped = row.coveredBy.some((c) => c.kind === "on_behalf");
   return (
     <section className="card overflow-hidden border-brand/30">
@@ -644,7 +654,7 @@ function MyShare({ row, canPay, onPay }: { row: ContributionRow; canPay: boolean
           <p className="font-display text-2xl font-bold text-ink">Your share is <span className="text-brand">{rupees(row.amountDue)}</span></p>
           <PayStatus status={row.status} />
         </div>
-        <p className="text-sm text-muted">This is your contribution towards the squad order. Confirm your payment once you have paid.</p>
+        <p className="text-sm text-muted">{demo ? "This is your share of the demo order. Choose a practice payment method to simulate paying CamPal." : "This is your contribution towards the squad order. Confirm your payment once you have paid."}</p>
         {row.status === "partial" && <p className="text-sm font-medium text-ink">{rupees(row.covered)} is covered{helped ? " (with help from friends)" : ""}. {rupees(row.remaining)} is still pending.</p>}
         {settled(row.status) && (
           <p className="cp-pop flex items-center gap-2 text-sm font-semibold text-veg">
@@ -653,7 +663,7 @@ function MyShare({ row, canPay, onPay }: { row: ContributionRow; canPay: boolean
         )}
         {canPay && (
           <button className="btn-primary mt-1 w-full sm:w-auto" onClick={onPay}>
-            <Wallet className="h-4 w-4" /> I've paid my share{row.covered > 0 ? ` · ${rupees(row.remaining)}` : ""}
+            <Wallet className="h-4 w-4" /> {demo ? "Pay your share to CamPal" : "I've paid my share"}{row.covered > 0 ? ` · ${rupees(row.remaining)}` : ""}
           </button>
         )}
       </div>
@@ -711,8 +721,9 @@ function toPaise(v: string): number | null {
   return Math.round(parseFloat(v) * 100);
 }
 
-function PayForDialog({ target, myOutstanding, myId, busy, onClose, onConfirm }: {
-  target: ContributionRow; myOutstanding: number; myId: number; busy: boolean; onClose: () => void; onConfirm: (c: Cover[]) => void;
+function PayForDialog({ target, myOutstanding, myId, busy, demo, demoMethod, onDemoMethod, onClose, onConfirm }: {
+  target: ContributionRow; myOutstanding: number; myId: number; busy: boolean; demo: boolean; demoMethod: string;
+  onDemoMethod: (method: string) => void; onClose: () => void; onConfirm: (c: Cover[]) => void;
 }) {
   const first = target.name.split(" ")[0];
   const [amount, setAmount] = useState(String(target.remaining / 100));
@@ -744,14 +755,19 @@ function PayForDialog({ target, myOutstanding, myId, busy, onClose, onConfirm }:
           hint={full ? `This covers ${first}'s share in full.` : valid ? `${first} will still have ${rupees(target.remaining - theirs!)} pending. Partial cover never marks a share as paid.` : undefined}>
           <input className="input" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} aria-label={`Amount for ${first}`} />
         </Field>
+        {demo && <label className="block text-sm font-semibold">Choose a demo payment method
+          <select className="input mt-1 w-full" value={demoMethod} onChange={(e) => onDemoMethod(e.target.value)}>
+            <option value="demo_upi">UPI</option><option value="demo_card">Card</option><option value="demo_cod">Cash on delivery</option>
+          </select>
+        </label>}
         <p className="text-muted">
           {own ? <>You are confirming that you have covered both your own share and {first}'s share.</> : <>You are confirming that you have covered {valid ? rupees(theirs!) : "this amount"} of {first}'s share.</>}{" "}
-          This is a demo payment acknowledgement; no actual money will be transferred through CamPal.
+          {demo ? "This is a demo payment simulation; no actual money will be transferred through CamPal." : "Confirm only after you have actually covered this amount."}
         </p>
       </div>
       <div className="mt-5 flex justify-end gap-2">
         <button className="btn-outline" onClick={onClose} disabled={busy}>Cancel</button>
-        <button className="btn-primary" disabled={busy || !valid} onClick={() => onConfirm(covers)}>{busy && <Spinner className="h-4 w-4 text-white" />} Confirm payment</button>
+        <button className="btn-primary" disabled={busy || !valid} onClick={() => onConfirm(covers)}>{busy && <Spinner className="h-4 w-4 text-white" />} {demo ? "Simulate payment" : "Confirm payment"}</button>
       </div>
     </Modal>
   );

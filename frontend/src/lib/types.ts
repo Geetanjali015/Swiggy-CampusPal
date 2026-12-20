@@ -488,7 +488,7 @@ export interface SwiggyCart {
  *  on_behalf: fully covered, with at least part paid by other members */
 export type ContributionStatus = "pending" | "partial" | "paid" | "on_behalf";
 
-/** One demo payment acknowledgement towards a member's share. */
+/** One demo share payment simulation or reported live contribution. */
 export interface Coverage {
   transactionId: number;
   payerId: number | null;
@@ -537,8 +537,9 @@ export interface ContributionRow {
 export interface SquadPayments {
   squadStatus: SquadStatus;
   method: "demo_ack";
-  /** always true: CamPal records confirmations, it never moves money */
+  /** always true: demo payments are simulations; live contributions are reports */
   demo: true;
+  source: Source;
   organizer: { id: number; name: string; phone: string | null };
   summary: PaymentSummary;
   total: number | null;

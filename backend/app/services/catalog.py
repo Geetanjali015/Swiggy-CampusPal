@@ -88,6 +88,7 @@ def search_restaurants(
     db: Session,
     q: str | None = None,
     *,
+    campus_id: int | None = None,
     veg: bool | None = None,
     min_rating: float | None = None,
     max_delivery: int | None = None,
@@ -98,13 +99,18 @@ def search_restaurants(
     sort: str | None = None,
 ) -> list[dict]:
     stmt = select(Restaurant)
+    if campus_id is not None:
+        stmt = stmt.where(Restaurant.campus_id == campus_id)
     if q:
         # Match restaurant name, dish name or cuisine, then apply the filters
         # below to every match (cuisine matches used to bypass them).
         like = f"%{q.lower()}%"
         ql = q.lower()
         dish_rest = select(MenuItem.restaurant_id).where(MenuItem.name.ilike(like))
-        cuisine_ids = [r.id for r in db.scalars(select(Restaurant)) if any(ql in c.lower() for c in r.cuisines or [])]
+        cuisine_stmt = select(Restaurant)
+        if campus_id is not None:
+            cuisine_stmt = cuisine_stmt.where(Restaurant.campus_id == campus_id)
+        cuisine_ids = [r.id for r in db.scalars(cuisine_stmt) if any(ql in c.lower() for c in r.cuisines or [])]
         stmt = stmt.where(or_(Restaurant.name.ilike(like), Restaurant.id.in_(dish_rest), Restaurant.id.in_(cuisine_ids)))
     if veg is True:
         stmt = stmt.where(Restaurant.is_veg_only.is_(True))
@@ -143,9 +149,15 @@ def search_dishes(db: Session, q: str, veg: bool = False, restaurant_id: int | N
     return [item_dict(i, rests.get(i.restaurant_id)) for i in items]
 
 
-def popular_dishes(db: Session, limit: int = 12) -> list[dict]:
-    items = list(db.scalars(select(MenuItem).where(MenuItem.is_bestseller.is_(True)).limit(limit)))
-    rests = {r.id: r for r in db.scalars(select(Restaurant))}
+def popular_dishes(db: Session, limit: int = 12, campus_id: int | None = None) -> list[dict]:
+    stmt = select(MenuItem).join(Restaurant, Restaurant.id == MenuItem.restaurant_id).where(MenuItem.is_bestseller.is_(True))
+    if campus_id is not None:
+        stmt = stmt.where(Restaurant.campus_id == campus_id)
+    items = list(db.scalars(stmt.limit(limit)))
+    rest_stmt = select(Restaurant)
+    if campus_id is not None:
+        rest_stmt = rest_stmt.where(Restaurant.campus_id == campus_id)
+    rests = {r.id: r for r in db.scalars(rest_stmt)}
     return [item_dict(i, rests.get(i.restaurant_id)) for i in items]
 
 

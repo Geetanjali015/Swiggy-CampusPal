@@ -27,7 +27,7 @@ CamPal is a campus group-ordering app built by **Moukthika and Geetanjali**, fin
 
 ### Demo and integration status
 
-Sample restaurants and menus are fictional. Sample orders are practice records: **CamPal does not charge money or collect payments**. Payment confirmations in squads are acknowledgements between members, not a payment gateway.
+Sample restaurants and menus are fictional. Members can choose simulated UPI, card or COD payments for their own shares, then any member can place one combined practice order. **No money is transferred or charged.** Live Swiggy squads use self-reported contribution acknowledgements and pay once through the connected Swiggy checkout; CamPal does not split or collect that live charge.
 
 Swiggy sign-in uses Swiggy's own OAuth flow. Swiggy currently requires this client to be allowlisted, so live sign-in may be unavailable until access is approved. The sample catalogue works independently of Swiggy access.
 

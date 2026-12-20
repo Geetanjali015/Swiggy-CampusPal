@@ -1,10 +1,9 @@
-"""Member contributions: every member's share is covered BEFORE the organizer
-places the order.
+"""Member contributions: every member's share is covered before checkout.
 
-CamPal moves no money and has no payment gateway. Members pay each other outside
-the app and record a **demo payment acknowledgement** here. An acknowledgement
-is a member's own statement that they paid, not proof of a financial
-transaction, and it is labelled as such everywhere. Each one records:
+CamPal has no payment gateway and moves no money. For demo restaurants, each
+member can simulate paying CamPal their own share; for live Swiggy squads,
+members report contributions paid outside the app. Neither is proof of a
+CamPal-processed financial transaction. Each record tracks:
 
   * whose share it covers (the beneficiary, ``PaymentTransaction.user_id``)
   * who confirmed covering it (the payer, ``PaymentTransaction.payer_id``)
@@ -221,8 +220,9 @@ def claim_checkout(db: Session, squad: Squad) -> None:
 # --------------------------------------------------------------- actions
 
 
-def acknowledge(db: Session, squad: Squad, payer: User, bill_id: int, covers: list[tuple[int, int]]) -> None:
-    """Record demo payment acknowledgements by ``payer``: ``covers`` is a list of
+def acknowledge(db: Session, squad: Squad, payer: User, bill_id: int, covers: list[tuple[int, int]],
+               method: str = METHOD) -> None:
+    """Record contributions by ``payer``: ``covers`` is a list of
     (member user id, amount in paise), the payer's own share and/or other
     members' shares. All or nothing: if any amount is no longer outstanding,
     nothing is recorded."""
@@ -275,10 +275,11 @@ def acknowledge(db: Session, squad: Squad, payer: User, bill_id: int, covers: li
             raise HTTPException(409, "Someone just covered part of this share. Refresh to see what's still outstanding.")
         db.refresh(c)
         before = c.status
+        simulated = method in {"demo_upi", "demo_card", "demo_cod"}
         txn = PaymentTransaction(contribution_id=c.id, squad_id=squad.id, user_id=c.user_id, payer_id=payer.id,
                                  kind="self" if uid == payer.id else "on_behalf", bill_id=snap.id,
-                                 amount_paise=amount, method=METHOD, status="confirmed",
-                                 reference="Demo acknowledgement: no money moved through CamPal",
+                                 amount_paise=amount, method=method, status="confirmed",
+                                 reference="Simulated demo payment; no money moved" if simulated else None,
                                  created_at=now, resolved_at=now, resolved_by=payer.id)
         db.add(txn)
         db.flush()
@@ -287,25 +288,55 @@ def acknowledge(db: Session, squad: Squad, payer: User, bill_id: int, covers: li
                              action="acknowledged" if uid == payer.id else "covered_on_behalf",
                              from_status=before, to_status=c.status, amount_paise=amount, transaction=txn)
         outbox.emit(db, outbox.PAYMENT_ACKNOWLEDGED, "squad", squad.id,
-                    {"memberId": c.user_id, "payerId": payer.id, "kind": txn.kind, "transactionId": txn.id},
+                    {"memberId": c.user_id, "payerId": payer.id, "kind": txn.kind, "transactionId": txn.id,
+                     "simulated": simulated, "method": method},
                     dedupe_key=f"payment.ack:{txn.id}")
         done.append((c, txn))
 
-    _announce(db, squad, payer, done, snap)
+    _announce(db, squad, payer, done, snap, simulated=method in {"demo_upi", "demo_card", "demo_cod"})
     db.commit()
     publish_squad(squad.id, "payments", "activity", "squad")
 
 
-def _announce(db: Session, squad: Squad, payer: User, done: list, snap: BillSnapshot) -> None:
+def simulate_demo_share_payment(db: Session, squad: Squad, payer: User, bill_id: int, method: str,
+                                covers: list[tuple[int, int]] | None = None) -> None:
+    """Record simulated demo payments for the payer's own and/or another share."""
+    if squad.restaurant_source != "demo":
+        raise HTTPException(409, "Simulated share payments are only available for demo restaurants")
+    if method not in {"demo_upi", "demo_card", "demo_cod"}:
+        raise HTTPException(422, "Choose a demo payment method")
+    if squad.status != "locked":
+        raise HTTPException(409, "Demo share payments are available while the locked cart is waiting to be ordered")
+    snap = collection_bill(db, squad)
+    if snap is None:
+        raise HTTPException(409, "Payments open once the bill is approved")
+    if bill_id != snap.id:
+        raise HTTPException(409, "The bill changed. Review your new share before paying.")
+    if covers is None:
+        own = db.scalar(select(MemberContribution).where(
+            MemberContribution.squad_id == squad.id,
+            MemberContribution.user_id == payer.id,
+            MemberContribution.bill_id == snap.id,
+        ))
+        if own is None or own.amount_due_paise <= own.amount_paid_paise:
+            raise HTTPException(409, "Your share is already covered or isn't part of this bill")
+        covers = [(payer.id, own.amount_due_paise - own.amount_paid_paise)]
+    acknowledge(db, squad, payer, bill_id, covers, method=method)
+
+
+def _announce(db: Session, squad: Squad, payer: User, done: list, snap: BillSnapshot, simulated: bool = False) -> None:
     """Activity feed and notifications for one acknowledgement request."""
     for c, txn in done:
         data = {"transactionId": txn.id, "payerId": payer.id, "memberId": c.user_id, "amount": txn.amount_paise}
         if txn.kind == "self":
-            log_activity(db, squad, payer, "payment_confirmed",
-                         f"{payer.name} confirmed paying their {_rs(txn.amount_paise)} share", data)
+            action = "demo_payment_simulated" if simulated else "payment_confirmed"
+            verb = "simulated paying CamPal" if simulated else "confirmed paying"
+            log_activity(db, squad, payer, action,
+                         f"{payer.name} {verb} {_rs(txn.amount_paise)} for their share", data)
             continue
         log_activity(db, squad, payer, "payment_covered",
-                     f"{payer.name} covered {_rs(txn.amount_paise)} on behalf of {c.user.name}", data)
+                     f"{payer.name} {('simulated paying CamPal ' if simulated else 'covered ')}{_rs(txn.amount_paise)} "
+                     f"{('for' if simulated else 'on behalf of')} {c.user.name}", data)
         left = c.amount_due_paise - c.amount_paid_paise
         if left <= 0:
             log_activity(db, squad, None, "share_covered", f"{c.user.name}'s share is now fully covered", data)
@@ -315,20 +346,22 @@ def _announce(db: Session, squad: Squad, payer: User, done: list, snap: BillSnap
     db.flush()
     s = summary(db, squad, snap)
     if s["ready"]:
-        log_activity(db, squad, None, "payments_settled",
-                     "All squad contributions have been covered. Your squad is ready to place the order.")
+        ready_text = ("All demo shares are complete. CamPal is placing the combined practice order."
+                      if simulated else "All squad contributions have been covered. Your squad is ready to place the order.")
+        log_activity(db, squad, None, "payments_settled", ready_text)
         members = [m.user for m in squad.members if m.status == "active"]
         notify(db, [u for u in members if u.id != squad.organizer_id], "payment_completed",
-               f"{squad.name}: fully settled", "Every share is covered. The organizer can now place the order.",
+               f"{squad.name}: fully settled", ready_text,
                link=f"/squads/{squad.id}/payments", squad_id=squad.id)
         notify(db, [squad.organizer], "payment_completed", f"{squad.name}: ready to place the order",
-               "Every share is covered. Review and confirm the order in checkout.",
+               ready_text if simulated else "Every share is covered. Review and confirm the order in checkout.",
                link=f"/squads/{squad.id}/checkout", squad_id=squad.id)
         outbox.emit(db, outbox.CONTRIBUTIONS_CLEARED, "squad", squad.id, {"billId": snap.id},
                     dedupe_key=f"contributions.cleared:{squad.id}:{snap.id}:{s['covered']}")
     else:
         log_activity(db, squad, None, "payment_progress",
-                     f"{s['paidCount']} of {s['memberCount']} members have paid · {_rs(s['remaining'])} still to cover")
+                     f"{s['paidCount']} of {s['memberCount']} members have "
+                     f"{'simulated paying CamPal' if simulated else 'paid'} · {_rs(s['remaining'])} still to cover")
 
 
 # --------------------------------------------------------------- reading
@@ -349,6 +382,7 @@ def detail(db: Session, squad: Squad, viewer_id: int) -> dict:
         "squadStatus": squad.status,
         "method": METHOD,
         "demo": True,
+        "source": squad.restaurant_source,
         "organizer": {"id": squad.organizer.id, "name": squad.organizer.name, "phone": squad.organizer.phone},
         "summary": summary(db, squad, snap),
         "total": snap.total_paise if snap else None,
@@ -379,7 +413,8 @@ def detail(db: Session, squad: Squad, viewer_id: int) -> dict:
             "coveredBy": [
                 {"transactionId": t.id, "payerId": _payer_id(t), "payerName": _payer_name(t, c.user.name),
                  "amount": t.amount_paise, "kind": t.kind or "self",
-                 "method": "Demo acknowledgement" if t.method == METHOD else "Verified by organizer",
+                 "method": ({"demo_upi": "Demo UPI", "demo_card": "Demo card", "demo_cod": "Demo cash on delivery"}.get(t.method)
+                            or ("Demo acknowledgement" if t.method == METHOD else "Verified by organizer")),
                  "at": (t.resolved_at or t.created_at).isoformat() + "Z"}
                 for t in active
             ],

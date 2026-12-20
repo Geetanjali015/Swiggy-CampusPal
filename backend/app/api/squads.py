@@ -753,8 +753,10 @@ def _require_locked(squad: Squad) -> None:
 
 
 class DemoPlaceIn(BaseModel):
-    choice_key: str
     confirm: bool
+    # Accepted for older clients, but member payment choices are now made
+    # individually in the squad payment screen rather than at final checkout.
+    choice_key: str | None = None
 
 
 @router.get("/squads/{squad_id}/checkout/demo/options")
@@ -765,6 +767,8 @@ def demo_options(squad_id: int, user: User = Depends(get_current_user), db: Sess
 
 @router.post("/squads/{squad_id}/checkout/demo/place")
 def demo_place(squad_id: int, body: DemoPlaceIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    # Keep the explicit legacy checkout organizer-only. The new demo payment
+    # endpoint places the practice order automatically when the last share clears.
     squad, _ = svc.require_organizer(db, squad_id, user)
     if squad.restaurant_source != "demo":
         raise HTTPException(409, "Use the Swiggy checkout for this squad")
@@ -774,16 +778,18 @@ def demo_place(squad_id: int, body: DemoPlaceIn, user: User = Depends(get_curren
     snap = svc.latest_snapshot(db, squad, "estimate")
     if snap is None or not snap.approved_at:
         raise HTTPException(409, "Review and approve the bill first")
-    choice = next((o for o in DEMO_PAYMENT_OPTIONS["options"] if o["key"] == body.choice_key), None)
-    if choice is None:
-        raise HTTPException(422, "Choose a payment option")
     pay.require_all_paid(db, squad, snap)
+    return order_dict(_place_demo_order(db, squad, user, snap))
+
+
+def _place_demo_order(db: Session, squad: Squad, user: User, snap: BillSnapshot) -> Order:
     pay.claim_checkout(db, squad)
     order = start_order(db, user, source="demo", restaurant_ref=squad.restaurant_ref, restaurant_name=squad.restaurant_name,
                         squad_id=squad.id, simulated=True, commit=False)
     order.status = "placed"
     order.status_text = "Practice order placed (sample restaurant, not sent to Swiggy)"
-    order.payment_method, order.payment_method_label = body.choice_key, choice["label"]
+    order.payment_method = "demo_split"
+    order.payment_method_label = "Individual demo payments"
     order.payment_status = "simulated"
     order.total_paise = snap.total_paise
     order.items_snapshot = (squad.cart_snapshot or {}).get("items", [])
@@ -791,7 +797,7 @@ def demo_place(squad_id: int, body: DemoPlaceIn, user: User = Depends(get_curren
     order.address_label = squad.pickup_location.name if squad.pickup_location else squad.location_note
     svc.finalize_bill(db, squad, snap, order)
     squad.status = "ordered"
-    log_activity(db, squad, user, "order_placed", f"{user.name} placed the order")
+    log_activity(db, squad, user, "order_placed", f"{user.name} placed the combined demo order")
     notify(db, [m.user for m in svc.active_members(squad)], "order_confirmed", f"{squad.name}: order placed",
            f"Your squad order from {squad.restaurant_name} has been placed.", link=f"/orders/{order.id}", squad_id=squad.id)
     db.flush()
@@ -799,7 +805,7 @@ def demo_place(squad_id: int, body: DemoPlaceIn, user: User = Depends(get_curren
                 dedupe_key=f"order:{order.id}:placed")
     db.commit()
     publish_squad(squad.id, "squad", "bill", "order", "activity", "payments")
-    return order_dict(order)
+    return order
 
 
 class SyncIn(BaseModel):
@@ -978,11 +984,35 @@ class AcknowledgeIn(BaseModel):
     covers: list[CoverIn] = Field(min_length=1, max_length=50)
 
 
+class DemoSharePaymentIn(BaseModel):
+    bill_id: int
+    method: str = Field(pattern="^demo_(upi|card|cod)$")
+    covers: list[CoverIn] = Field(min_length=1, max_length=50)
+
+
+@router.post("/squads/{squad_id}/payments/demo/pay")
+def simulate_demo_share_payment(squad_id: int, body: DemoSharePaymentIn,
+                                user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Record demo share payment simulations; place the practice order when settled."""
+    squad, _ = svc.require_member(db, squad_id, user)
+    pay.simulate_demo_share_payment(db, squad, user, body.bill_id, body.method,
+                                    [(c.user_id, c.amount) for c in body.covers])
+    snap = pay.collection_bill(db, squad)
+    order = None
+    if snap and pay.summary(db, squad, snap)["ready"]:
+        order = _place_demo_order(db, squad, user, snap)
+    return {"payments": pay.detail(db, squad, user.id), "order": order_dict(order) if order else None}
+
+
 @router.post("/squads/{squad_id}/payments/acknowledge")
 def acknowledge_payment(squad_id: int, body: AcknowledgeIn, user: User = Depends(get_current_user),
                         db: Session = Depends(get_db)):
-    """Demo payment acknowledgement by any member, for their own share and/or
-    other members' shares. No money moves through CamPal."""
+    """Record a member-reported contribution for a live Swiggy squad.
+
+    This is not a payment-provider callback and does not prove that funds moved.
+    Demo clients use the separate per-member payment simulation endpoint; this
+    acknowledgement route remains available for older clients and tests.
+    """
     squad, _ = svc.require_member(db, squad_id, user)
     pay.acknowledge(db, squad, user, body.bill_id, [(c.user_id, c.amount) for c in body.covers])
     return pay.detail(db, squad, user.id)

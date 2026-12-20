@@ -150,17 +150,19 @@ Lists are paginated: notifications use keyset paging with `before`, and the squa
 
 ## 7. Member contributions: no payment gateway
 
-CamPal does not collect money.
-- **How a share gets paid:** members settle among themselves outside CamPal, then record a **demo acknowledgement** (`POST /api/squads/{id}/payments/acknowledge`) for their own share and/or other members' shares. These are self-reported and labelled as demo confirmations everywhere; no money moves through the application.
+CamPal does not collect real money. For a **demo restaurant**, each member can choose a simulated UPI, card or COD payment for their own share (`POST /api/squads/{id}/payments/demo/pay`). The transaction is labelled simulated, no external payment is started, and any member can place one combined practice order after everyone is covered.
+
+For a **live Swiggy squad**, contribution rows are self-reported acknowledgements (`POST /api/squads/{id}/payments/acknowledge`), not verified payments. Members settle outside CamPal. Once shares are covered, the organizer places one combined order and selects one payment method offered by Swiggy. CamPal does not collect member funds or split a live Swiggy charge.
+
 - **What the backend requires:** checkout is refused until every member's share of the approved bill is fully covered and the covered amounts equal the bill total (`require_all_paid`).
 - **Concurrency safety:** contribution rows are locked (`SELECT … FOR UPDATE`) and each increment is a guarded `UPDATE` that can't exceed the share, so two members covering the same balance can't over-pay it.
 - **Audit trail:** every change is recorded in the append-only `payment_audit_events` table (who, what, from which status to which, how much).
 - **Missing integration (documented, not faked).** Automatic collection would need a real provider (Razorpay, Cashfree, …). That means:
   - creating payment orders server-side;
   - verifying the provider's **signed webhook** in a new endpoint;
-  - recording the provider-confirmed payment through the same `acknowledge` path, with a provider method instead of `demo_ack`.
+  - recording provider-confirmed payments through a dedicated provider callback path, separate from demo simulations and member-reported acknowledgements.
 
-  `PAYMENT_PROVIDER=manual` is the only supported value today. There is no simulated gateway; the only way a share is covered is a member's own, labelled demo acknowledgement.
+  `PAYMENT_PROVIDER=manual` is the only supported value today. Demo payment choices are simulations only; they do not connect to a payment gateway.
 
 ## 8. Cloudflare
 
