@@ -16,11 +16,12 @@ from app.services import catalog
 DEMO_PAYMENT_OPTIONS = {
     "options": [
         {"key": "demo_upi", "kind": "demo", "label": "UPI", "enabled": True, "args": {}},
+        {"key": "demo_card", "kind": "demo", "label": "Card", "enabled": True, "args": {}},
         {"key": "demo_cod", "kind": "demo", "label": "Cash on delivery", "enabled": True, "args": {}},
     ],
     "otherMethods": [],
     "simulated": True,
-    "notice": "Sample restaurant: a practice order is recorded in CamPal and nothing is charged.",
+    "notice": "Demo only: each member can simulate paying their share. No payment is sent and nothing is charged.",
 }
 
 

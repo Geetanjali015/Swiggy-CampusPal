@@ -49,12 +49,15 @@ def home(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
         .limit(3)
     ).unique()
     orders = db.scalars(select(Order).where(Order.user_id == user.id).order_by(Order.id.desc()).limit(4))
-    rests = cached("catalog", "restaurants:all", CATALOG_TTL, lambda: catalog.search_restaurants(db))
+    campus_id = user.campus_id
+    rests = cached("catalog", f"restaurants:campus:{campus_id}", CATALOG_TTL,
+                   lambda: catalog.search_restaurants(db, campus_id=campus_id))
     return {
         "categories": CATEGORIES,
         "offers": [r for r in rests if r["offer"]][:6],
         "restaurants": rests,
-        "popularDishes": cached("catalog", "dishes:popular", CATALOG_TTL, lambda: catalog.popular_dishes(db)),
+        "popularDishes": cached("catalog", f"dishes:popular:{campus_id}", CATALOG_TTL,
+                                 lambda: catalog.popular_dishes(db, campus_id=campus_id)),
         "activeSquads": [squad_summary(db, s, user.id) for s in squads],
         "recentOrders": [order_dict(o) for o in orders],
         "source": "demo",
@@ -85,12 +88,12 @@ async def restaurants(
 
         def load():
             return catalog.search_restaurants(
-                db, q, veg=veg, min_rating=min_rating, max_delivery=max_delivery, max_cost_for_two=max_cost_for_two,
+                db, q, campus_id=user.campus_id, veg=veg, min_rating=min_rating, max_delivery=max_delivery, max_cost_for_two=max_cost_for_two,
                 offers_only=offers_only, open_only=open_only, cuisine=cuisine, sort=sort)
 
         # Sync DB work runs in the threadpool so it never blocks the event loop.
         # Free-text searches aren't cached (unbounded key space).
-        key = f"restaurants:{veg}:{min_rating}:{max_delivery}:{max_cost_for_two}:{offers_only}:{open_only}:{cuisine}:{sort}"
+        key = f"restaurants:campus:{user.campus_id}:{veg}:{min_rating}:{max_delivery}:{max_cost_for_two}:{offers_only}:{open_only}:{cuisine}:{sort}"
         rows = await run_in_threadpool(load if q else (lambda: cached("catalog", key, CATALOG_TTL, load)))
         return {"source": "demo", "restaurants": rows, "dishes": []}
     if not q:

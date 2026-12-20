@@ -78,9 +78,9 @@ class Settlement(Base):
 
 class MemberContribution(Base):
     """One member's allocated share of the approved (locked) bill, which must be
-    fully covered BEFORE the organizer places the order. CamPal has no payment
-    gateway: members cover shares with demo payment acknowledgements
-    (``PaymentTransaction``), their own or another member's."""
+    fully covered before checkout. CamPal has no payment gateway: demo shares
+    are simulated, while live Swiggy contributions are reported as paid outside
+    the app (``PaymentTransaction``)."""
 
     __tablename__ = "member_contributions"
     __table_args__ = (UniqueConstraint("squad_id", "user_id", name="uq_contribution_member"),)
@@ -102,11 +102,11 @@ class MemberContribution(Base):
 class PaymentTransaction(Base):
     """One payment record against a contribution, kept for the audit trail.
 
-    Current rows are demo acknowledgements (``method = demo_ack``): ``payer_id``
-    is the member who confirmed covering the amount, ``user_id`` is the member
-    whose share it covers (the beneficiary), ``kind`` says whether it was the
-    member's own share or paid on behalf of someone else. A demo acknowledgement
-    is a member's statement, not proof that money moved.
+    Demo rows (``demo_upi``, ``demo_card`` or ``demo_cod``) simulate the member
+    paying CamPal; live rows (``demo_ack``) record contributions reported paid
+    outside the app. Neither is a payment gateway confirmation. ``payer_id`` is
+    the member who recorded the amount, ``user_id`` is the share owner, and
+    ``kind`` says whether it covers their own share or another member's.
 
     Older rows (``method = manual``) were reported by the member and verified
     by the organizer."""
@@ -121,7 +121,7 @@ class PaymentTransaction(Base):
     kind: Mapped[str | None] = mapped_column(String(10))  # self | on_behalf
     bill_id: Mapped[int | None] = mapped_column(ForeignKey("bill_snapshots.id", ondelete="SET NULL"))
     amount_paise: Mapped[int] = mapped_column(Integer)
-    method: Mapped[str] = mapped_column(String(12), default="manual")  # demo_ack | manual (older rows)
+    method: Mapped[str] = mapped_column(String(12), default="manual")  # demo_upi/card/cod | demo_ack | manual (older rows)
     reference: Mapped[str | None] = mapped_column(String(120))
     # confirmed | voided  (older rows: initiated | verified | rejected | expired)
     status: Mapped[str] = mapped_column(String(12), default="initiated")
