@@ -767,7 +767,9 @@ def demo_options(squad_id: int, user: User = Depends(get_current_user), db: Sess
 
 @router.post("/squads/{squad_id}/checkout/demo/place")
 def demo_place(squad_id: int, body: DemoPlaceIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    squad, _ = svc.require_member(db, squad_id, user)
+    # Keep the explicit legacy checkout organizer-only. The new demo payment
+    # endpoint places the practice order automatically when the last share clears.
+    squad, _ = svc.require_organizer(db, squad_id, user)
     if squad.restaurant_source != "demo":
         raise HTTPException(409, "Use the Swiggy checkout for this squad")
     _require_locked(squad)

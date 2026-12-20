@@ -335,7 +335,8 @@ def _announce(db: Session, squad: Squad, payer: User, done: list, snap: BillSnap
                          f"{payer.name} {verb} {_rs(txn.amount_paise)} for their share", data)
             continue
         log_activity(db, squad, payer, "payment_covered",
-                     f"{payer.name} {('simulated paying CamPal ' if simulated else 'covered ')}{_rs(txn.amount_paise)} for {c.user.name}", data)
+                     f"{payer.name} {('simulated paying CamPal ' if simulated else 'covered ')}{_rs(txn.amount_paise)} "
+                     f"{('for' if simulated else 'on behalf of')} {c.user.name}", data)
         left = c.amount_due_paise - c.amount_paid_paise
         if left <= 0:
             log_activity(db, squad, None, "share_covered", f"{c.user.name}'s share is now fully covered", data)
