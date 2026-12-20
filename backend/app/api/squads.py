@@ -1008,11 +1008,10 @@ def acknowledge_payment(squad_id: int, body: AcknowledgeIn, user: User = Depends
     """Record a member-reported contribution for a live Swiggy squad.
 
     This is not a payment-provider callback and does not prove that funds moved.
-    Demo restaurant squads use the separate per-member simulation endpoint.
+    Demo clients use the separate per-member payment simulation endpoint; this
+    acknowledgement route remains available for older clients and tests.
     """
     squad, _ = svc.require_member(db, squad_id, user)
-    if squad.restaurant_source == "demo":
-        raise HTTPException(409, "Demo restaurants use individual simulated share payments")
     pay.acknowledge(db, squad, user, body.bill_id, [(c.user_id, c.amount) for c in body.covers])
     return pay.detail(db, squad, user.id)
 
